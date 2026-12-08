@@ -2,7 +2,7 @@
 // Painel único com o que precisa de atenção no Helpdesk, na Gestão de Ativos, nas Solicitações de Compra e em Fornecedores.
 // Os números vêm da função hub_resumo() do banco, que respeita as regras de acesso de quem está logado.
 "use strict";
-const VERSAO = "1.2.2";
+const VERSAO = "1.2.3";
 const CFG = window.HUB_CONFIG;
 const URL_ = CFG.sistemas;
 const sb = supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: "hub-ti-auth" } });
@@ -427,8 +427,9 @@ function render() {
     return;
   }
   // mantém o que estava sendo digitado no card de fornecedores ao redesenhar
-  const foco = document.activeElement && document.activeElement.closest && document.activeElement.closest("#fForn,#fFornTotp") ? { id: document.activeElement.name, v: document.activeElement.value } : null;
-  const guard = {}; document.querySelectorAll("#fForn input,#fFornTotp input").forEach(i => { guard[i.name] = i.value; });
+  const ae = document.activeElement;
+  const foco = ae && ae.tagName === "INPUT" && ae.name && ae.closest("#fForn,#fFornTotp") ? ae.name : null;
+  const guard = {}; document.querySelectorAll("#fForn input,#fFornTotp input").forEach(i => { if (i.name) guard[i.name] = i.value; });
   const dataTxt = new Date().toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" });
   root.innerHTML = topoHTML() + `<main>
     ${S.erro ? `<div class="err" style="margin-bottom:12px">${esc(S.erro)}</div>` : ""}
@@ -437,7 +438,7 @@ function render() {
     <div class="grid2">${atencaoHTML(d)}<div class="side">${tarefasHTML(d)}${graficoHTML(d)}</div></div>
   </main>`;
   document.querySelectorAll("#fForn input,#fFornTotp input").forEach(i => { if (guard[i.name] && i.name !== "email") i.value = guard[i.name]; });
-  if (foco) { const el = document.querySelector(`#fForn [name=${foco.id}],#fFornTotp [name=${foco.id}]`); if (el) el.focus(); }
+  if (foco) { const el = document.querySelector(`#fForn [name="${foco}"],#fFornTotp [name="${foco}"]`); if (el) el.focus(); }
 }
 
 // ---------- eventos ----------
