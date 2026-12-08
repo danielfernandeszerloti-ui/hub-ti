@@ -2,7 +2,7 @@
 // Painel único com o que precisa de atenção no Helpdesk, na Gestão de Ativos, nas Solicitações de Compra e em Fornecedores.
 // Os números vêm da função hub_resumo() do banco, que respeita as regras de acesso de quem está logado.
 "use strict";
-const VERSAO = "1.2.0";
+const VERSAO = "1.2.1";
 const CFG = window.HUB_CONFIG;
 const URL_ = CFG.sistemas;
 const sb = supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: "hub-ti-auth" } });
@@ -161,20 +161,27 @@ async function carregarForn() {
     else F.erro = "Não foi possível ler os dados de fornecedores agora.";
   }
 }
+// evita ficar "Entrando…" para sempre se a conexão travar
+const comTempo = (p, ms = 20000) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("tempo")), ms))]);
 async function loginForn(f) {
   const email = f.querySelector("[name=email]").value.trim().toLowerCase(), senha = f.querySelector("[name=senha]").value;
   F.email = email; lsSet("hub_forn_email", email); F.entrando = true; F.msg = ""; render();
-  const { error } = await sbF.auth.signInWithPassword({ email, password: senha });
+  let error;
+  try { ({ error } = await comTempo(sbF.auth.signInWithPassword({ email, password: senha }))); }
+  catch (e) { F.entrando = false; F.msg = "O sistema de Fornecedores não respondeu. Recarregue o Hub com Ctrl+F5 e tente de novo."; console.error("Fornecedores:", FN.supabaseUrl, e); render(); return; }
   F.entrando = false;
-  if (error) { F.msg = /Invalid login/i.test(error.message) ? "E-mail ou senha incorretos." : error.message; render(); return; }
-  if (await verificarForn()) { await carregarForn(); render(); return; }
+  if (error) { F.msg = /Invalid login/i.test(error.message) ? "E-mail ou senha incorretos. É a mesma senha do sistema de Fornecedores." : error.message; render(); return; }
+  try { if (await comTempo(verificarForn())) { await comTempo(carregarForn()); render(); return; } }
+  catch (e) { F.msg = "Não foi possível concluir a conexão. Tente de novo."; console.error(e); render(); return; }
   render(); setTimeout(() => $("fTotpHub") && $("fTotpHub").focus(), 50);
 }
 async function totpForn(f) {
   const code = f.querySelector("[name=codigo]").value.replace(/\D/g, "");
   if (code.length !== 6) { F.msg = "Digite os 6 dígitos do app autenticador."; render(); return; }
   F.entrando = true; F.msg = ""; render();
-  const { error } = await sbF.auth.mfa.challengeAndVerify({ factorId: F.factorId, code });
+  let error;
+  try { ({ error } = await comTempo(sbF.auth.mfa.challengeAndVerify({ factorId: F.factorId, code }))); }
+  catch (e) { error = { message: "O sistema de Fornecedores não respondeu. Tente de novo." }; }
   F.entrando = false;
   if (error) { F.msg = /invalid|expired/i.test(error.message) ? "Código incorreto ou vencido. Use o código atual do app." : error.message; render(); return; }
   if (await verificarForn()) await carregarForn();
