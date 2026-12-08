@@ -2,7 +2,7 @@
 // Painel único com o que precisa de atenção no Helpdesk, na Gestão de Ativos, nas Solicitações de Compra e em Fornecedores.
 // Os números vêm da função hub_resumo() do banco, que respeita as regras de acesso de quem está logado.
 "use strict";
-const VERSAO = "1.2.1";
+const VERSAO = "1.2.2";
 const CFG = window.HUB_CONFIG;
 const URL_ = CFG.sistemas;
 const sb = supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: "hub-ti-auth" } });
@@ -107,6 +107,7 @@ async function carregar(silencioso) {
 // ---------- Fornecedores e Despesas de TI ----------
 // Confere a sessão guardada: sem o código do autenticador (aal2) nos últimos 7 dias, pede o código de novo.
 async function verificarForn() {
+  console.info("[hub-forn] verificando sessão");
   const { data: { session } } = await sbF.auth.getSession();
   if (!session) { F.user = null; F.d = null; F.etapa = "login"; return false; }
   F.email = session.user.email || F.email;
@@ -120,7 +121,9 @@ async function verificarForn() {
 async function carregarForn() {
   if (!F.user) return;
   try {
+    console.info("[hub-forn] lendo dados");
     const eu = await sbF.rpc("gf_eu"); if (eu.error) throw eu.error;
+    console.info("[hub-forn] gf_eu", eu.data);
     if (!eu.data.mfa) { F.user = null; F.d = null; F.etapa = "totp"; F.msg = "Por segurança, confirme o código do autenticador (vale por 7 dias)."; return; }
     if (!eu.data.papel) { F.d = null; F.erro = "Sua conta não está na equipe do sistema de Fornecedores. Peça acesso ao administrador."; return; }
     const hoje = hojeISO(), mes = hoje.slice(0, 7) + "-01";
@@ -172,7 +175,7 @@ async function loginForn(f) {
   F.entrando = false;
   if (error) { F.msg = /Invalid login/i.test(error.message) ? "E-mail ou senha incorretos. É a mesma senha do sistema de Fornecedores." : error.message; render(); return; }
   try { if (await comTempo(verificarForn())) { await comTempo(carregarForn()); render(); return; } }
-  catch (e) { F.msg = "Não foi possível concluir a conexão. Tente de novo."; console.error(e); render(); return; }
+  catch (e) { F.erro = "O sistema de Fornecedores não respondeu ao carregar os dados (" + (e && e.message || e) + "). Clique em Desconectar e tente de novo."; F.msg = F.erro; console.error("[hub-forn] carga travou", e); render(); return; }
   render(); setTimeout(() => $("fTotpHub") && $("fTotpHub").focus(), 50);
 }
 async function totpForn(f) {
