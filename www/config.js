@@ -9,9 +9,10 @@ window.HUB_CONFIG = {
     compras: "https://compras.grupozerbini.com.br",
     fornecedores: "https://fornecedores.grupozerbini.com.br"
   },
-  // Fornecedores fica em outro projeto Supabase (outra conta)
+  // Fornecedores e Despesas de TI: fica no projeto Supabase do Compras (tabelas gf_),
+  // com login próprio: e-mail + senha + código do app autenticador
   fornecedores: {
-    supabaseUrl: "https://ivxclpslwrzjwrbucftg.supabase.co",
-    supabaseKey: "sb_publishable_rLSJa90SnYJWxEz2VHumVg_7nvsP8yx"
+    supabaseUrl: "https://ypegracrmbiuvvhlxzyh.supabase.co",
+    supabaseKey: "sb_publishable_UgRoKycz5-Cy5OVUDimL5g_I190bEJH"
   }
 };
