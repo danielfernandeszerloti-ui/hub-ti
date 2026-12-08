@@ -19,6 +19,6 @@ window.HUB_CONFIG = {
   // Métricas Marketplace: usa a API do dashboard de métricas (login próprio + app autenticador).
   // Nenhuma chave fica aqui: o Hub só recebe o resumo depois do login.
   metricas: {
-    apiUrl: "https://metricas.grupozerbini.com.br"   // ← mesmo endereço + /api/data
+    apiUrl: "https://metricas.grupozerbini.com.br/api/data"   // ← mesmo endereço + /api/data
   }
 };
