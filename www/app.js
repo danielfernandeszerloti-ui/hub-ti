@@ -1,16 +1,17 @@
 // Hub de TI — Grupo Zerbini
-// Painel único com o que precisa de atenção no Helpdesk, na Gestão de Ativos e nas Solicitações de Compra.
+// Painel único com o que precisa de atenção no Helpdesk, na Gestão de Ativos, nas Solicitações de Compra e em Fornecedores.
 // Os números vêm da função hub_resumo() do banco, que respeita as regras de acesso de quem está logado.
 "use strict";
-const VERSAO = "1.1.0";
+const VERSAO = "1.2.0";
 const CFG = window.HUB_CONFIG;
 const URL_ = CFG.sistemas;
 const sb = supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: "hub-ti-auth" } });
 
-// Fornecedores fica em outro projeto Supabase: login próprio (e-mail e senha), guardado à parte.
+// Fornecedores e Despesas de TI fica no projeto Supabase do Compras: login próprio
+// (e-mail + senha + código do app autenticador), guardado à parte. Sem o código, o banco não mostra nada.
 const FN = CFG.fornecedores;
-const sbF = supabase.createClient(FN.supabaseUrl, FN.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: "hub-forn-auth" } });
-const F = { user: null, d: null, erro: "", msg: "", entrando: false, email: lsGet("hub_forn_email") || "" };
+const sbF = supabase.createClient(FN.supabaseUrl, FN.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: "hub-gf-auth" } });
+const F = { user: null, d: null, erro: "", msg: "", entrando: false, etapa: "login", factorId: null, email: lsGet("hub_forn_email") || "" };
 const S = { user: null, d: null, erro: "", semAcesso: false, carregando: false, filtro: "tudo", ultima: null };
 const L = { etapa: "email", email: lsGet("hub_email") || "", senha: false, msg: "" };
 
@@ -41,7 +42,7 @@ const link = {
   ga: () => `${URL_.ativos}/`,
   sol: id => `${URL_.compras}/#s/${encodeURIComponent(id)}`,
   fc: v => `${URL_.compras}/${v ? "#v/" + v : ""}`,
-  fn: () => `${URL_.fornecedores}/`,
+  fn: v => `${URL_.fornecedores}/${v ? "#" + v : ""}`,
 };
 const TIPO = { notebook: "Notebook", desktop: "Desktop", celular: "Celular", tablet: "Tablet", impressora: "Impressora", coletor: "Coletor", monitor: "Monitor", periferico: "Periférico", switch: "Switch", servidor: "Servidor", roteador: "Roteador", firewall: "Firewall", access_point: "Access point", nobreak: "Nobreak" };
 const CAMPO = { garantia_ate: "Garantia", licenca_ate: "Licença", troca_bateria: "Troca de bateria" };
@@ -49,6 +50,8 @@ const HD_ST = { novo: "Novo", aberto: "Em atendimento", em_espera: "Aguardando c
 const FC_ST = { aguardando_aprovacao: "Aguardando aprovação", aprovada: "Aprovada", comprada: "Comprada", comprovante_enviado: "Comprovante a conferir" };
 const OC_ST = { solicitada: "Aguardando aprovação", enviada: "Aguardando aprovação", aprovada: "Aprovada", comprada: "Comprada" };
 const ONB_ST = { solicitado: "Solicitado", em_analise: "Em análise", aguardando_equipamentos: "Aguardando equipamentos", em_preparacao: "Em preparação", pronto: "Pronto para entrega" };
+const GF_AL = { vencimento: "faturas", nao_recebida: "faturas", duplicada: "faturas", divergencia: "faturas", renovacao: "contratos", cancelamento: "contratos", licenca_ociosa: "licencas", licenca_revisao: "licencas" };
+const GF_SEV = { baixa: "baixa", media: "média", alta: "alta", critica: "crítica" };
 
 // tema: segue o sistema, com escolha guardada
 (function () { const t = lsGet("hub_tema") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"); document.documentElement.dataset.theme = t; })();
@@ -100,48 +103,82 @@ async function carregar(silencioso) {
   } catch (e) { console.error(e); S.erro = "Não foi possível atualizar agora. Tentando de novo em instantes."; if (!silencioso) setTimeout(() => carregar(true), 15000); }
   S.carregando = false; render();
 }
+
+// ---------- Fornecedores e Despesas de TI ----------
+// Confere a sessão guardada: sem o código do autenticador (aal2) nos últimos 7 dias, pede o código de novo.
+async function verificarForn() {
+  const { data: { session } } = await sbF.auth.getSession();
+  if (!session) { F.user = null; F.d = null; F.etapa = "login"; return false; }
+  F.email = session.user.email || F.email;
+  const [{ data: aal }, { data: fl }] = await Promise.all([sbF.auth.mfa.getAuthenticatorAssuranceLevel(), sbF.auth.mfa.listFactors()]);
+  const totp = ((fl && fl.totp) || []).filter(x => x.status === "verified");
+  if (!totp.length) { await sbF.auth.signOut(); F.user = null; F.etapa = "login"; F.msg = "Configure o autenticador no sistema de Fornecedores (Primeiro acesso) e conecte de novo."; return false; }
+  F.factorId = totp[0].id;
+  if (!aal || aal.currentLevel !== "aal2") { F.user = null; F.etapa = "totp"; return false; }
+  F.user = session.user; F.etapa = "ok"; return true;
+}
 async function carregarForn() {
   if (!F.user) return;
   try {
-    const hoje = hojeISO();
-    const [f, c, i, sv] = await Promise.all([
-      sbF.from("fornecedores").select("id,nome,status"),
-      sbF.from("contratos").select("id,fornecedor_id,numero_contrato,tipo_servico,valor_mensal,data_vencimento,status,status_pagamento,criticidade,renovacao_automatica"),
-      sbF.from("incidentes").select("id,fornecedor_id,titulo,status,impacto,data_abertura,sla_horas,protocolo").in("status", ["aberto", "em_andamento"]),
-      sbF.from("servicos").select("id,fornecedor_id,nome,status,criticidade"),
+    const eu = await sbF.rpc("gf_eu"); if (eu.error) throw eu.error;
+    if (!eu.data.mfa) { F.user = null; F.d = null; F.etapa = "totp"; F.msg = "Por segurança, confirme o código do autenticador (vale por 7 dias)."; return; }
+    if (!eu.data.papel) { F.d = null; F.erro = "Sua conta não está na equipe do sistema de Fornecedores. Peça acesso ao administrador."; return; }
+    const hoje = hojeISO(), mes = hoje.slice(0, 7) + "-01";
+    const [fo, fa, fm, ct, al, ic, sv] = await Promise.all([
+      sbF.from("gf_fornecedores").select("id,razao_social,nome_fantasia,ativo"),
+      sbF.from("gf_faturas").select("id,fornecedor_id,competencia,numero_nf,valor,valor_previsto,vencimento,status,divergencia,duplicada_de").in("status", ["prevista", "recebida", "aprovada"]),
+      sbF.from("gf_faturas").select("valor,valor_previsto,status").eq("competencia", mes).neq("status", "cancelada"),
+      sbF.from("gf_contratos").select("id,fornecedor_id,objeto,valor,periodicidade,fim,status,renovacao_automatica,aviso_previo_dias").in("status", ["vigente", "em_renovacao"]),
+      sbF.from("gf_alertas").select("id,tipo,nivel,titulo,detalhe,criado_em").is("resolvido_em", null).neq("nivel", "info").order("id", { ascending: false }),
+      sbF.from("gf_incidentes").select("id,fornecedor_id,titulo,severidade,inicio,chamado,sla_violado").eq("status", "aberto"),
+      sbF.from("gf_servicos").select("id,fornecedor_id,nome,criticidade,situacao").in("situacao", ["fora", "degradado"]),
     ]);
-    const erro = f.error || c.error || i.error || sv.error; if (erro) throw erro;
-    const nome = Object.fromEntries((f.data || []).map(x => [x.id, x.nome]));
-    const ativos = (c.data || []).filter(x => x.status === "ativo");
-    const comVenc = ativos.filter(x => x.data_vencimento).map(x => ({ ...x, fornecedor: nome[x.fornecedor_id] || "", dias: diasAte(x.data_vencimento) }));
-    const inc = (i.data || []).map(x => {
-      const h = (Date.now() - new Date(x.data_abertura).getTime()) / 36e5;
-      return { ...x, fornecedor: nome[x.fornecedor_id] || "", horas: h, estourado: x.sla_horas != null && h > Number(x.sla_horas) };
-    });
+    const erro = fo.error || fa.error || fm.error || ct.error || al.error || ic.error || sv.error; if (erro) throw erro;
+    const nome = Object.fromEntries((fo.data || []).map(x => [x.id, x.nome_fantasia || x.razao_social]));
+    const v = x => Number(x.valor ?? x.valor_previsto ?? 0);
+    const per = { mensal: 1, trimestral: 3, semestral: 6, anual: 12 };
+    const fat = (fa.data || []).map(x => ({ ...x, fornecedor: nome[x.fornecedor_id] || "", dias: diasAte(x.vencimento) }));
+    const ctr = (ct.data || []).map(x => ({ ...x, fornecedor: nome[x.fornecedor_id] || "", dias: x.fim ? diasAte(x.fim) : null }));
     F.d = {
-      fornecedores: (f.data || []).filter(x => x.status === "ativo").length,
-      contratos: ativos.length,
-      custo: ativos.reduce((t, x) => t + Number(x.valor_mensal || 0), 0),
-      vencidos: comVenc.filter(x => x.dias < 0 && !x.renovacao_automatica),
-      vencendo: comVenc.filter(x => x.dias >= 0 && x.dias <= 60),
-      pendentes: ativos.filter(x => x.status_pagamento === "pendente").map(x => ({ ...x, fornecedor: nome[x.fornecedor_id] || "" })),
-      incidentes: inc,
-      foraDoAr: (sv.data || []).filter(x => x.status === "fora_do_ar").map(x => ({ ...x, fornecedor: nome[x.fornecedor_id] || "" })),
+      fornecedores: (fo.data || []).filter(x => x.ativo).length,
+      contratos: ctr.length,
+      custoContratos: ctr.reduce((t, x) => t + (per[x.periodicidade] ? Number(x.valor) / per[x.periodicidade] : 0), 0),
+      custoMes: (fm.data || []).reduce((t, x) => t + v(x), 0),
+      aprovar: fat.filter(x => x.status === "recebida"),
+      pagar: fat.filter(x => x.status === "aprovada"),
+      vencidas: fat.filter(x => x.status !== "prevista" && x.dias < 0),
+      naoRecebidas: fat.filter(x => x.status === "prevista" && x.dias < 0),
+      renovar: ctr.filter(x => x.dias != null && x.dias >= 0 && x.dias <= 90),
+      alertas: al.data || [],
+      criticos: (al.data || []).filter(x => x.nivel === "critico"),
+      incidentes: (ic.data || []).map(x => ({ ...x, fornecedor: nome[x.fornecedor_id] || "" })),
+      foraDoAr: (sv.data || []).map(x => ({ ...x, fornecedor: nome[x.fornecedor_id] || "" })),
     };
     F.erro = "";
   } catch (e) {
     console.error(e);
-    if (/JWT|token|401/i.test(String(e.message || e.code))) { await sbF.auth.signOut(); F.user = null; F.d = null; }
+    if (/JWT|token|401|refresh/i.test(String(e.message || e.code))) { await sbF.auth.signOut(); F.user = null; F.d = null; F.etapa = "login"; }
     else F.erro = "Não foi possível ler os dados de fornecedores agora.";
   }
 }
 async function loginForn(f) {
-  const email = f.querySelector("[name=email]").value.trim(), senha = f.querySelector("[name=senha]").value;
+  const email = f.querySelector("[name=email]").value.trim().toLowerCase(), senha = f.querySelector("[name=senha]").value;
   F.email = email; lsSet("hub_forn_email", email); F.entrando = true; F.msg = ""; render();
-  const { data, error } = await sbF.auth.signInWithPassword({ email, password: senha });
+  const { error } = await sbF.auth.signInWithPassword({ email, password: senha });
   F.entrando = false;
   if (error) { F.msg = /Invalid login/i.test(error.message) ? "E-mail ou senha incorretos." : error.message; render(); return; }
-  F.user = data.user; await carregarForn(); render();
+  if (await verificarForn()) { await carregarForn(); render(); return; }
+  render(); setTimeout(() => $("fTotpHub") && $("fTotpHub").focus(), 50);
+}
+async function totpForn(f) {
+  const code = f.querySelector("[name=codigo]").value.replace(/\D/g, "");
+  if (code.length !== 6) { F.msg = "Digite os 6 dígitos do app autenticador."; render(); return; }
+  F.entrando = true; F.msg = ""; render();
+  const { error } = await sbF.auth.mfa.challengeAndVerify({ factorId: F.factorId, code });
+  F.entrando = false;
+  if (error) { F.msg = /invalid|expired/i.test(error.message) ? "Código incorreto ou vencido. Use o código atual do app." : error.message; render(); return; }
+  if (await verificarForn()) await carregarForn();
+  render();
 }
 let canal = null, rtTimer = null, relogio = null;
 function ouvir() {
@@ -197,11 +234,11 @@ function atencao(d) {
   });
   const fd = F.d;
   if (fd) {
-    fd.foraDoAr.forEach(x => it.push({ s: "fornecedores", t: `Fora do ar: ${x.nome}`, m: [x.fornecedor, x.criticidade && "criticidade " + x.criticidade].filter(Boolean).join(" · "), w: "Fora do ar", cls: "bad", peso: 0, href: link.fn() }));
-    fd.incidentes.forEach(x => it.push({ s: "fornecedores", t: `Incidente: ${x.titulo}`, m: [x.fornecedor, x.protocolo && "protocolo " + x.protocolo, x.impacto && "impacto " + x.impacto].filter(Boolean).join(" · "), w: x.estourado ? "SLA estourado" : "Aberto há " + tempo(x.horas * 36e5), cls: x.estourado ? "bad" : x.impacto === "alto" ? "warn" : "soft", peso: x.estourado ? 0 : x.impacto === "alto" ? 1 : 2, href: link.fn() }));
-    fd.vencidos.forEach(x => it.push({ s: "fornecedores", t: `Contrato vencido: ${x.fornecedor || x.numero_contrato || "sem nome"}`, m: [x.tipo_servico, x.valor_mensal ? brl(x.valor_mensal) + "/mês" : ""].filter(Boolean).join(" · "), w: "Venceu em " + fDia(x.data_vencimento), cls: "bad", peso: 0, href: link.fn() }));
-    fd.vencendo.forEach(x => it.push({ s: "fornecedores", t: `Contrato: ${x.fornecedor || x.numero_contrato || "sem nome"}`, m: [x.tipo_servico, x.renovacao_automatica ? "renovação automática" : "sem renovação automática", x.valor_mensal ? brl(x.valor_mensal) + "/mês" : ""].filter(Boolean).join(" · "), w: x.dias === 0 ? "Vence hoje" : "Vence em " + plural(x.dias, "dia", "dias"), cls: x.renovacao_automatica ? "soft" : x.dias <= 15 ? "bad" : "warn", peso: x.renovacao_automatica ? 3 : x.dias <= 15 ? 1 : 2, href: link.fn() }));
-    fd.pendentes.forEach(x => it.push({ s: "fornecedores", t: `Pagamento pendente: ${x.fornecedor || x.numero_contrato || "contrato"}`, m: [x.tipo_servico, x.valor_mensal ? brl(x.valor_mensal) : ""].filter(Boolean).join(" · "), w: "Pendente", cls: "warn", peso: 2, href: link.fn() }));
+    // alertas das automações (vencimento, renovação, cancelamento, não recebida, duplicada, aumento de valor, licenças)
+    fd.alertas.forEach(a => it.push({ s: "fornecedores", t: a.titulo, m: a.detalhe, w: a.nivel === "critico" ? "Crítico" : "Há " + rel(a.criado_em), cls: a.nivel === "critico" ? "bad" : "warn", peso: a.nivel === "critico" ? 0 : 2, href: link.fn(GF_AL[a.tipo] || "alertas") }));
+    fd.aprovar.forEach(x => it.push({ s: "fornecedores", t: `Fatura a aprovar: ${x.fornecedor}`, m: [x.numero_nf && "NF " + x.numero_nf, brl(x.valor), "vence " + fDia(x.vencimento), x.divergencia && "acima do contratado"].filter(Boolean).join(" · "), w: x.dias < 0 ? "Vencida" : x.dias <= 3 ? "Vence em " + plural(x.dias, "dia", "dias") : "A aprovar", cls: x.dias <= 3 ? "bad" : "warn", peso: x.dias <= 3 ? 1 : 2, href: link.fn("faturas") }));
+    fd.foraDoAr.forEach(x => it.push({ s: "fornecedores", t: `${x.situacao === "fora" ? "Fora do ar" : "Degradado"}: ${x.nome}`, m: [x.fornecedor, x.criticidade && "criticidade " + (GF_SEV[x.criticidade] || x.criticidade)].filter(Boolean).join(" · "), w: x.situacao === "fora" ? "Fora do ar" : "Degradado", cls: x.situacao === "fora" ? "bad" : "warn", peso: x.situacao === "fora" ? 0 : 1, href: link.fn("servicos") }));
+    fd.incidentes.forEach(x => it.push({ s: "fornecedores", t: `Incidente: ${x.titulo}`, m: [x.fornecedor, x.chamado && "protocolo " + x.chamado, "severidade " + (GF_SEV[x.severidade] || x.severidade)].filter(Boolean).join(" · "), w: x.sla_violado ? "SLA violado" : "Aberto há " + rel(x.inicio), cls: x.sla_violado || x.severidade === "critica" ? "bad" : x.severidade === "alta" ? "warn" : "soft", peso: x.sla_violado || x.severidade === "critica" ? 0 : x.severidade === "alta" ? 1 : 2, href: link.fn("incidentes") }));
   }
   return it.sort((a, b) => a.peso - b.peso);
 }
@@ -218,10 +255,10 @@ function resumoFrase(d) {
   if (aprov) p.push(`<b>${plural(aprov, "compra", "compras")}</b> aguardando aprovação`);
   if (num(d.compras.conferir)) p.push(`<b>${plural(num(d.compras.conferir), "comprovante", "comprovantes")}</b> para conferir`);
   if (F.d) {
-    const inc = F.d.incidentes.filter(x => x.estourado).length, venc = F.d.vencidos.length + F.d.vencendo.filter(x => !x.renovacao_automatica && x.dias <= 30).length;
-    if (F.d.foraDoAr.length) p.push(`<b>${plural(F.d.foraDoAr.length, "serviço", "serviços")}</b> de fornecedor fora do ar`);
-    if (inc) p.push(`<b>${plural(inc, "incidente", "incidentes")}</b> de fornecedor com SLA estourado`);
-    if (venc) p.push(`<b>${plural(venc, "contrato", "contratos")}</b> vencendo`);
+    if (F.d.aprovar.length) p.push(`<b>${plural(F.d.aprovar.length, "fatura de TI", "faturas de TI")}</b> para aprovar`);
+    if (F.d.vencidas.length) p.push(`<b>${plural(F.d.vencidas.length, "fatura de TI vencida", "faturas de TI vencidas")}</b>`);
+    if (F.d.foraDoAr.length) p.push(`<b>${plural(F.d.foraDoAr.length, "serviço", "serviços")}</b> de fornecedor com problema`);
+    if (F.d.criticos.length) p.push(`<b>${plural(F.d.criticos.length, "alerta crítico", "alertas críticos")}</b> de fornecedores`);
   }
   if (!p.length) return "Nada urgente agora. Tudo em dia nos sistemas.";
   const ult = p.pop(); return (p.length ? p.join(", ") + " e " + ult : ult) + ".";
@@ -274,27 +311,35 @@ function cardsHTML(d) {
     ${cardForn()}
   </div>`;
 }
+
 function cardForn() {
-  if (!F.user) return `<section class="card sc" data-s="fornecedores" aria-label="Fornecedores"><div class="stripe"></div>
-    <div class="sch"><div class="sico">${ICON("truck")}</div><div><b>Fornecedores</b><small>fornecedores.grupozerbini.com.br</small></div>
-      <a class="open" href="${esc(link.fn())}" target="_blank" rel="noopener">Abrir ${ICON("ext")}</a></div>
-    <form class="flog" id="fForn"><p class="muted">Fica em outro banco. Entre uma vez com o seu login do sistema de fornecedores; o hub lembra.</p>
+  const cab = `<div class="stripe"></div>
+    <div class="sch"><div class="sico">${ICON("truck")}</div><div><b>Fornecedores e Despesas de TI</b><small>fornecedores.grupozerbini.com.br</small></div>
+      <a class="open" href="${esc(link.fn())}" target="_blank" rel="noopener">Abrir ${ICON("ext")}</a></div>`;
+  const msg = F.msg ? `<div class="err">${esc(F.msg)}</div>` : "";
+  if (F.etapa === "totp") return `<section class="card sc" data-s="fornecedores" aria-label="Fornecedores">${cab}
+    <form class="flog" id="fFornTotp"><p class="muted">Digite o código de 6 dígitos do app autenticador (<b>Fornecedores TI</b>) para <b>${esc(F.email)}</b>.</p>
+      <input id="fTotpHub" name="codigo" class="code" style="letter-spacing:.3em;text-align:center;font-weight:800;font-size:20px" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required aria-label="Código do app autenticador">
+      ${msg}
+      <button class="btn" ${F.entrando ? "disabled" : ""}>${F.entrando ? "Confirmando…" : "Confirmar código"}</button>
+      <button type="button" class="linkbtn" data-act="fsair">Usar outra conta</button></form></section>`;
+  if (!F.user) return `<section class="card sc" data-s="fornecedores" aria-label="Fornecedores">${cab}
+    <form class="flog" id="fForn"><p class="muted">Login próprio, com senha forte e app autenticador. Entre uma vez; o hub lembra por 7 dias.</p>
       <input name="email" type="email" autocomplete="username" placeholder="E-mail" required value="${esc(F.email)}" aria-label="E-mail do sistema de fornecedores">
       <input name="senha" type="password" autocomplete="current-password" placeholder="Senha" required aria-label="Senha do sistema de fornecedores">
-      ${F.msg ? `<div class="err">${esc(F.msg)}</div>` : ""}
+      ${msg}
       <button class="btn" ${F.entrando ? "disabled" : ""}>${F.entrando ? "Entrando…" : "Conectar fornecedores"}</button></form></section>`;
   const d = F.d;
-  if (!d) return `<section class="card sc" data-s="fornecedores"><div class="stripe"></div><div class="sch"><div class="sico">${ICON("truck")}</div><div><b>Fornecedores</b><small>fornecedores.grupozerbini.com.br</small></div></div>
-    <div class="foot">${F.erro ? esc(F.erro) : "Carregando…"}</div></section>`;
-  const venc30 = d.vencendo.filter(x => x.dias <= 30).length;
-  return cardSistema("fornecedores", "Fornecedores", "fornecedores.grupozerbini.com.br", "truck", d.fornecedores, "fornecedores ativos", [
-    met("Serviços fora do ar", d.foraDoAr.length, link.fn(), "bad"),
-    met("Incidentes em aberto", d.incidentes.length, link.fn(), "warn"),
-    met("Incidentes com SLA estourado", d.incidentes.filter(x => x.estourado).length, link.fn(), "bad"),
-    met("Contratos vencidos", d.vencidos.length, link.fn(), "bad"),
-    met("Contratos vencendo em 30 dias", venc30, link.fn(), "warn"),
-    met("Pagamentos pendentes", d.pendentes.length, link.fn(), "warn"),
-  ], "", `${d.contratos} contratos ativos · <b>${esc(brl(d.custo))}</b>/mês <button class="linkbtn" style="font-size:12px;float:right" data-act="fsair">Desconectar</button>`);
+  if (!d) return `<section class="card sc" data-s="fornecedores">${cab}
+    <div class="foot">${F.erro ? esc(F.erro) + ` <button class="linkbtn" style="font-size:12px;float:right" data-act="fsair">Desconectar</button>` : "Carregando…"}</div></section>`;
+  return cardSistema("fornecedores", "Fornecedores e Despesas de TI", "fornecedores.grupozerbini.com.br", "truck", d.contratos, "contratos vigentes", [
+    met("Faturas a aprovar", d.aprovar.length, link.fn("faturas"), "warn"),
+    met("Faturas a pagar", d.pagar.length, link.fn("faturas"), "warn"),
+    met("Faturas vencidas em aberto", d.vencidas.length + d.naoRecebidas.length, link.fn("faturas"), "bad"),
+    met("Contratos vencendo em 90 dias", d.renovar.length, link.fn("contratos"), "warn"),
+    met("Alertas críticos", d.criticos.length, link.fn("alertas"), "bad"),
+    met("Incidentes em aberto", d.incidentes.length, link.fn("incidentes"), "warn"),
+  ], "", `Custo no mês: <b>${esc(brl(d.custoMes))}</b> · contratos <b>${esc(brl(d.custoContratos))}</b>/mês <button class="linkbtn" style="font-size:12px;float:right" data-act="fsair">Desconectar</button>`);
 }
 function atencaoHTML(d) {
   const todos = atencao(d);
@@ -371,6 +416,9 @@ function render() {
     root.innerHTML = topoHTML() + `<main>${S.erro ? `<div class="err">${esc(S.erro)}</div>` : ""}<div class="sys">${'<div class="card sk" style="height:300px"></div>'.repeat(3)}</div></main>`;
     return;
   }
+  // mantém o que estava sendo digitado no card de fornecedores ao redesenhar
+  const foco = document.activeElement && document.activeElement.closest && document.activeElement.closest("#fForn,#fFornTotp") ? { id: document.activeElement.name, v: document.activeElement.value } : null;
+  const guard = {}; document.querySelectorAll("#fForn input,#fFornTotp input").forEach(i => { guard[i.name] = i.value; });
   const dataTxt = new Date().toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" });
   root.innerHTML = topoHTML() + `<main>
     ${S.erro ? `<div class="err" style="margin-bottom:12px">${esc(S.erro)}</div>` : ""}
@@ -378,6 +426,8 @@ function render() {
     ${cardsHTML(d)}
     <div class="grid2">${atencaoHTML(d)}<div class="side">${tarefasHTML(d)}${graficoHTML(d)}</div></div>
   </main>`;
+  document.querySelectorAll("#fForn input,#fFornTotp input").forEach(i => { if (guard[i.name] && i.name !== "email") i.value = guard[i.name]; });
+  if (foco) { const el = document.querySelector(`#fForn [name=${foco.id}],#fFornTotp [name=${foco.id}]`); if (el) el.focus(); }
 }
 
 // ---------- eventos ----------
@@ -386,6 +436,7 @@ document.addEventListener("submit", e => {
   if (e.target.id === "fEmail") loginEmail(e.target);
   if (e.target.id === "fCodigo") loginCodigo(e.target);
   if (e.target.id === "fForn") loginForn(e.target);
+  if (e.target.id === "fFornTotp") totpForn(e.target);
 });
 document.addEventListener("click", async e => {
   const el = e.target.closest("[data-act]"); if (!el) return;
@@ -395,15 +446,16 @@ document.addEventListener("click", async e => {
   else if (a === "filtro") { S.filtro = el.dataset.v; render(); }
   else if (a === "atualizar") carregar();
   else if (a === "tema") { const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; document.documentElement.dataset.theme = t; lsSet("hub_tema", t); }
-  else if (a === "fsair") { await sbF.auth.signOut(); F.user = null; F.d = null; render(); }
-  else if (a === "sair") { await sbF.auth.signOut(); F.user = null; F.d = null; if (canal) { sb.removeChannel(canal); canal = null; } clearInterval(relogio); await sb.auth.signOut(); S.user = null; S.d = null; S.semAcesso = false; L.etapa = "email"; render(); }
+  else if (a === "fsair") { await sbF.auth.signOut(); F.user = null; F.d = null; F.etapa = "login"; F.msg = ""; F.erro = ""; render(); }
+  else if (a === "sair") { await sbF.auth.signOut(); F.user = null; F.d = null; F.etapa = "login"; if (canal) { sb.removeChannel(canal); canal = null; } clearInterval(relogio); await sb.auth.signOut(); S.user = null; S.d = null; S.semAcesso = false; L.etapa = "email"; render(); }
 });
 
 // ---------- início ----------
+try { localStorage.removeItem("hub-forn-auth"); } catch (e) { }   // sessão do sistema de fornecedores antigo
 sb.auth.onAuthStateChange((ev, sess) => {
   const u = sess && sess.user;
   if (u && (!S.user || S.user.id !== u.id)) { S.user = u; S.d = null; render(); setTimeout(() => carregar().then(() => { if (!S.semAcesso) ouvir(); }), 0); }
   else if (!u && S.user) { S.user = null; S.d = null; render(); }
 });
-sbF.auth.getSession().then(({ data }) => { if (data.session) { F.user = data.session.user; if (S.user) carregarForn().then(render); } });
+verificarForn().then(ok => { if (ok && S.user) carregarForn().then(render); else if (S.user) render(); }).catch(e => console.error(e));
 sb.auth.getSession().then(({ data }) => { if (!data.session) render(); });
