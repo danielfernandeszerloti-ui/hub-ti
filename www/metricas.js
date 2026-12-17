@@ -32,11 +32,17 @@
   function limparSessao() { try { localStorage.removeItem(CHAVE); } catch (e) { } M.token = null; M.d = null; M.etapa = "login"; }
 
   async function api(acao, metodo, corpo, token) {
-    const r = await fetch(`${API}?action=${acao}`, {
-      method: metodo || "GET",
-      headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) },
-      body: corpo ? JSON.stringify(corpo) : undefined,
-    });
+    let r;
+    try {
+      r = await fetch(`${API}?action=${acao}`, {
+        method: metodo || "GET",
+        headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) },
+        body: corpo ? JSON.stringify(corpo) : undefined,
+      });
+    } catch (e) {
+      console.error("[hub-met] sem resposta de", API, "— confira o endereço no config.js, a variável ALLOWED_ORIGIN na Vercel e o Console (F12).", e);
+      throw new Error("Não foi possível falar com o dashboard de métricas. Veja o Console (F12) para o detalhe.");
+    }
     let j = {}; try { j = await r.json(); } catch (e) { }
     if (!r.ok) { const e = new Error(j.error || "Erro " + r.status); e.status = r.status; throw e; }
     return j;
@@ -109,6 +115,7 @@
     return cardSistema("metricas", "Métricas Marketplace", "reputação das lojas", "metricas", d.lojasForaMeta, "lojas fora da meta", [
       met("Penalidades pendentes", d.penalidadesPendentes, DASH, "bad"),
       met("Lojas sem coleta hoje", d.semColetaHoje, DASH, "warn"),
+      met("Lojas com métrica sem dado", d.lojasSemDado, DASH, "warn"),
       ...mps,
     ], "", `Última coleta: <b>${esc(fData(d.ultimaColeta))}</b> · ${num(d.lojasMonitoradas)} lojas <button class="linkbtn" style="font-size:12px;float:right" data-act="msair">Desconectar</button>`);
   }
@@ -119,8 +126,9 @@
     const d = M.d; if (!d) return [];
     const it = (d.itens || []).map(r => ({
       s: "metricas", t: `${r.loja} · ${r.marketplace}`,
-      m: [r.penalidade && "Penalidade: " + r.penalidade, ...r.fora.map(fmtMeta)].filter(Boolean).join(" · "),
-      w: r.penalidade ? "Penalidade pendente" : plural(r.fora.length, "métrica fora", "métricas fora"),
+      m: [r.penalidade && "Penalidade: " + r.penalidade, ...r.fora.map(fmtMeta),
+          (r.semDado || []).length && "Sem dado: " + r.semDado.join(", ")].filter(Boolean).join(" · "),
+      w: r.penalidade ? "Penalidade pendente" : r.fora.length ? plural(r.fora.length, "métrica fora", "métricas fora") : "Sem dado",
       cls: r.penalidade ? "bad" : "warn", peso: r.penalidade ? 1 : 2, href: DASH,
     }));
     // a coleta roda de manhã: só avisa de loja sem dados depois das 11h
