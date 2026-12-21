@@ -2,7 +2,8 @@
 // Carregado DEPOIS do app.js (e do metricas.js). Acrescenta ao Hub o card do Sistema de Reenvios
 // e os reenvios parados na lista "Precisa de você".
 //
-// Login próprio, igual ao sistema de reenvios: e-mail + senha (projeto Supabase do sistema de reenvios).
+// Login próprio, igual ao sistema de reenvios: e-mail + senha + código do app autenticador (2 fatores),
+// no projeto Supabase do sistema de reenvios. O banco só libera os dados para sessões com 2 fatores (aal2).
 // O Hub guarda a sessão à parte; "Desconectar" ou "Sair" encerram.
 "use strict";
 (function () {
@@ -10,7 +11,7 @@
   if (!RC || !RC.supabaseUrl) { console.warn("[hub-reenv] HUB_CONFIG.reenvios não configurado"); return; }
   const SITE = (window.HUB_CONFIG.sistemas || {}).reenvios || "https://reenvios.grupozerbini.com.br";
   const sbR = supabase.createClient(RC.supabaseUrl, RC.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: "hub-reenv-auth" } });
-  const R = { user: null, d: null, email: lsGet("hub_reenv_email") || "", msg: "", erro: "", entrando: false };
+  const R = { user: null, d: null, email: lsGet("hub_reenv_email") || "", msg: "", erro: "", entrando: false, mfa: null };
   window.HUB_REENV = R; // para depuração no console
 
   const ETAPA = { sac: "SAC", financeiro: "Financeiro", faturamento: "Faturamento", logistica: "Logística", enviado: "Enviado", cancelado: "Cancelado" };
@@ -30,7 +31,7 @@
 
   // ---------- dados ----------
   async function carregarReenv() {
-    if (!R.user) return;
+    if (!R.user || R.mfa) return;
     try {
       const { data, error } = await comTempo(sbR.from("reenvios")
         .select("id,codigo,status,created_at,updated_at,num_venda,tipo_ocorrencia,canal_venda,total_reenvio,resolucao")
@@ -64,7 +65,35 @@
     try {
       const { data, error } = await comTempo(sbR.auth.signInWithPassword({ email, password: senha }));
       if (error) R.msg = /Invalid login/i.test(error.message) ? "E-mail ou senha incorretos. É o mesmo login do sistema de reenvios." : error.message;
-      else { R.user = data.user; await carregarReenv(); }
+      else { R.user = data.user; if (await precisa2FA()) { R.entrando = false; render(); return; } await carregarReenv(); }
+    } catch (e) { R.msg = "O sistema de reenvios não respondeu. Tente de novo."; console.error("[hub-reenv]", e); }
+    R.entrando = false; render();
+  }
+
+  // ---------- 2 fatores (app autenticador) ----------
+  // Retorna true quando ainda falta o código (o card mostra o campo do código).
+  async function precisa2FA() {
+    const { data: nivel, error } = await sbR.auth.mfa.getAuthenticatorAssuranceLevel();
+    if (error) throw error;
+    if (nivel.currentLevel === "aal2") { R.mfa = null; return false; }
+    const { data: fat } = await sbR.auth.mfa.listFactors();
+    const totp = ((fat && fat.totp) || []).find(f => f.status === "verified");
+    if (!totp) {   // nunca ativou: o cadastro do QR Code é feito no próprio sistema de reenvios
+      await sbR.auth.signOut(); R.user = null; R.d = null; R.mfa = null;
+      R.msg = "Ative a verificação em duas etapas entrando primeiro no sistema de reenvios (botão Abrir). Depois conecte aqui.";
+      return true;
+    }
+    R.mfa = { fatorId: totp.id };
+    return true;
+  }
+  async function verificarCodigo(f) {
+    const campo = f.querySelector("[name=codigo]"), codigo = campo.value.replace(/\D/g, "");
+    if (codigo.length !== 6) { R.msg = "Digite os 6 números do app autenticador."; render(); return; }
+    R.entrando = true; R.msg = ""; render();
+    try {
+      const { error } = await comTempo(sbR.auth.mfa.challengeAndVerify({ factorId: R.mfa.fatorId, code: codigo }));
+      if (error) R.msg = "Código inválido ou expirado. Use o código atual do app.";
+      else { R.mfa = null; await carregarReenv(); }
     } catch (e) { R.msg = "O sistema de reenvios não respondeu. Tente de novo."; console.error("[hub-reenv]", e); }
     R.entrando = false; render();
   }
@@ -81,6 +110,12 @@
         <input name="senha" type="password" autocomplete="current-password" placeholder="Senha" required aria-label="Senha do sistema de reenvios">
         ${msg}
         <button class="btn" ${R.entrando ? "disabled" : ""}>${R.entrando ? "Entrando…" : "Conectar reenvios"}</button></form></section>`;
+    if (R.mfa) return `<section class="card sc" data-s="reenvios" aria-label="Reenvios">${cab}
+      <form class="flog" id="fReenv2fa"><p class="muted">Digite o código de 6 dígitos do app autenticador (Zerbini Reenvios).</p>
+        <input name="codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" required aria-label="Código do app autenticador" style="text-align:center;letter-spacing:.3em;font-weight:600">
+        ${msg}
+        <button class="btn" ${R.entrando ? "disabled" : ""}>${R.entrando ? "Verificando…" : "Verificar código"}</button>
+        <button type="button" class="linkbtn" style="font-size:12px" data-act="rsair">Cancelar</button></form></section>`;
     const d = R.d;
     if (!d) return `<section class="card sc" data-s="reenvios">${cab}
       <div class="foot">${R.erro ? esc(R.erro) : "Carregando…"} <button class="linkbtn" style="font-size:12px;float:right" data-act="rsair">Desconectar</button></div></section>`;
@@ -139,26 +174,33 @@
   const _render = window.render;
   window.render = function () {
     const ae = document.activeElement;
-    const foco = ae && ae.tagName === "INPUT" && ae.name && ae.closest("#fReenv") ? ae.name : null;
-    const guard = {}; document.querySelectorAll("#fReenv input").forEach(i => { if (i.name) guard[i.name] = i.value; });
+    const SEL = "#fReenv input, #fReenv2fa input";
+    const foco = ae && ae.tagName === "INPUT" && ae.name && ae.closest("#fReenv, #fReenv2fa") ? ae.name : null;
+    const guard = {}; document.querySelectorAll(SEL).forEach(i => { if (i.name) guard[i.name] = i.value; });
     _render();
-    document.querySelectorAll("#fReenv input").forEach(i => { if (guard[i.name] && i.name !== "email") i.value = guard[i.name]; });
-    if (foco) { const el = document.querySelector(`#fReenv [name="${foco}"]`); if (el) el.focus(); }
+    document.querySelectorAll(SEL).forEach(i => { if (guard[i.name] && i.name !== "email") i.value = guard[i.name]; });
+    if (foco) { const el = document.querySelector(`#fReenv [name="${foco}"], #fReenv2fa [name="${foco}"]`); if (el) el.focus(); }
   };
 
   document.addEventListener("submit", e => {
     if (e.target.id === "fReenv") { e.preventDefault(); loginReenv(e.target); }
+    if (e.target.id === "fReenv2fa") { e.preventDefault(); verificarCodigo(e.target); }
   });
   document.addEventListener("click", async e => {
     const el = e.target.closest("[data-act]"); if (!el) return;
     if (el.dataset.act === "rsair" || el.dataset.act === "sair") {   // sair do Hub também desconecta os reenvios
-      await sbR.auth.signOut(); R.user = null; R.d = null; R.msg = ""; R.erro = "";
+      await sbR.auth.signOut(); R.user = null; R.d = null; R.msg = ""; R.erro = ""; R.mfa = null;
       if (el.dataset.act === "rsair") render();
     }
   });
 
   // sessão guardada: já carrega o card
   sbR.auth.getSession().then(({ data }) => {
-    if (data.session) { R.user = data.session.user; carregarReenv().then(() => { if (S.user) render(); }); }
+    if (!data.session) return;
+    R.user = data.session.user;
+    precisa2FA()
+      .then(falta => falta ? null : carregarReenv())
+      .catch(e => console.error("[hub-reenv]", e))
+      .then(() => { if (S.user) render(); });
   });
 })();
