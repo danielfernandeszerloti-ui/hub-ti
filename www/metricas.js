@@ -18,9 +18,9 @@
 
   // ---------- visual (cor do card, etiqueta e ícone) ----------
   document.head.insertAdjacentHTML("beforeend", `<style>
-    .sc[data-s="metricas"] .stripe{background:linear-gradient(90deg,#8b5cf6,#ec4899)}
-    .sc[data-s="metricas"] .sico{color:#8b5cf6;background:rgba(139,92,246,.14)}
-    .tag.metricas{color:#8b5cf6;background:rgba(139,92,246,.14)}
+    .sc[data-s="metricas"] .stripe{background:#8b5cf6}
+    .sc[data-s="metricas"] .sico{color:var(--violeta);background:var(--violeta-soft)}
+    .tag.metricas{color:var(--violeta);background:var(--violeta-soft)}
   </style>`);
   document.body.insertAdjacentHTML("beforeend", `<svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <symbol id="i-metricas" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -98,7 +98,7 @@
     const msg = M.msg ? `<div class="err">${esc(M.msg)}</div>` : "";
     if (M.etapa === "totp") return `<section class="card sc" data-s="metricas" aria-label="Métricas Marketplace">${cab}
       <form class="flog" id="fMetTotp"><p class="muted">Digite o código de 6 dígitos do app autenticador do <b>dashboard de métricas</b> para <b>${esc(M.email)}</b>.</p>
-        <input id="fMetCodigo" name="codigo" class="code" style="letter-spacing:.3em;text-align:center;font-weight:800;font-size:20px" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required aria-label="Código do app autenticador">
+        <input id="fMetCodigo" name="codigo" class="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required aria-label="Código do app autenticador">
         ${msg}
         <button class="btn" ${M.entrando ? "disabled" : ""}>${M.entrando ? "Confirmando…" : "Confirmar código"}</button>
         <button type="button" class="linkbtn" data-act="msair">Usar outra conta</button></form></section>`;

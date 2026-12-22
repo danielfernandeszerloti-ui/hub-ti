@@ -2,7 +2,7 @@
 // Painel único com o que precisa de atenção no Helpdesk, na Gestão de Ativos, nas Solicitações de Compra e em Fornecedores.
 // Os números vêm da função hub_resumo() do banco, que respeita as regras de acesso de quem está logado.
 "use strict";
-const VERSAO = "1.2.3";
+const VERSAO = "1.4.0";
 const CFG = window.HUB_CONFIG;
 const URL_ = CFG.sistemas;
 const sb = supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: "hub-ti-auth" } });
@@ -57,21 +57,28 @@ const GF_SEV = { baixa: "baixa", media: "média", alta: "alta", critica: "críti
 (function () { const t = lsGet("hub_tema") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"); document.documentElement.dataset.theme = t; })();
 
 // ---------- login (mesmo acesso do Helpdesk) ----------
+const LOGO = `<div class="logo"><img class="logo-light" src="img/logo-z-azul.png" alt=""><img class="logo-dark" src="img/logo-z-branco.png" alt=""></div>`;
+const BT_TEMA = `<button type="button" class="ib" data-act="tema" title="Tema claro/escuro" aria-label="Alternar tema">${ICON("moon").replace('class="i"', 'class="i i-moon"')}${ICON("sun").replace('class="i"', 'class="i i-sun"')}</button>`;
+// moldura da tela de entrada, igual à do Helpdesk: arte à esquerda, marca e cartão à direita
+function molduraLogin(cartao) {
+  return `<div class="gate"><div class="gside"><img src="img/parede-tech.svg" alt=""><div class="gcap"><span>TI · Grupo Zerbini</span><p>Tudo o que precisa de atenção nos sistemas de TI, em um só painel.</p></div></div>
+    <div class="gform">${BT_TEMA}<div class="gbrand">${LOGO}<div><h1>Hub de TI</h1><p>Painel dos sistemas do Grupo Zerbini</p></div></div>
+    ${cartao}</div></div>`;
+}
 function gateHTML() {
-  const cab = `<div style="display:flex;gap:12px;align-items:center"><div class="logo"><img src="img/logo-128.png" alt=""></div><div><b style="color:var(--heading);font-size:18px">Hub de TI</b><br><small class="muted">Grupo Zerbini</small></div></div>`;
-  if (L.etapa === "codigo") return `<div class="gate"><form class="card" id="fCodigo">${cab}
+  if (L.etapa === "codigo") return molduraLogin(`<form class="card" id="fCodigo">
     <h2>Digite o código</h2><p>Enviamos um código para <b>${esc(L.email)}</b>. Ele vale por alguns minutos.</p>
-    <input id="lCodigo" class="code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required aria-label="Código recebido por e-mail">
+    <label class="fld"><span>Código do e-mail</span><input id="lCodigo" class="code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required></label>
     ${L.msg ? `<div class="err">${esc(L.msg)}</div>` : ""}
     <button class="btn">Entrar</button>
-    <button type="button" class="linkbtn" data-act="lvoltar">Usar outro e-mail ou reenviar o código</button></form></div>`;
-  return `<div class="gate"><form class="card" id="fEmail">${cab}
+    <button type="button" class="linkbtn" data-act="lvoltar">Usar outro e-mail ou reenviar o código</button></form>`);
+  return molduraLogin(`<form class="card" id="fEmail">
     <h2>Entrar</h2><p>Use seu e-mail corporativo. É o mesmo acesso do Helpdesk.</p>
-    <input id="lEmail" type="email" autocomplete="email" placeholder="nome@grupozerbini.com.br" required value="${esc(L.email)}" aria-label="E-mail">
-    ${L.senha ? `<input id="lSenha" type="password" autocomplete="current-password" placeholder="Senha" required aria-label="Senha">` : ""}
+    <label class="fld"><span>E-mail</span><input id="lEmail" type="email" autocomplete="email" placeholder="nome.sobrenome@grupozerbini.com.br" required value="${esc(L.email)}"></label>
+    ${L.senha ? `<label class="fld"><span>Senha</span><input id="lSenha" type="password" autocomplete="current-password" required></label>` : ""}
     ${L.msg ? `<div class="err">${esc(L.msg)}</div>` : ""}
     <button class="btn">${L.senha ? "Entrar com senha" : "Receber código por e-mail"}</button>
-    <button type="button" class="linkbtn" data-act="lsenha">${L.senha ? "Entrar com código por e-mail" : "Tenho senha cadastrada"}</button></form></div>`;
+    <button type="button" class="linkbtn" data-act="lsenha">${L.senha ? "Entrar com código por e-mail" : "Tenho senha cadastrada"}</button></form>`);
 }
 async function loginEmail(f) {
   const email = $("lEmail").value.trim().toLowerCase(), btn = f.querySelector(".btn"); L.email = email; lsSet("hub_email", email); L.msg = "";
@@ -289,7 +296,7 @@ function cardSistema(s, nome, dominio, icone, big, bigLbl, mets, extra, foot) {
 function cardsHTML(d) {
   const h = d.helpdesk, a = d.ativos, c = d.compras;
   const ps = a.por_status || {}, tot = Object.values(ps).reduce((x, y) => x + num(y), 0) || 1;
-  const cores = { "Em uso": "var(--azul)", "Disponível": "var(--turq)", "Reservado": "#8b5cf6", "Manutenção": "var(--warn)", "Descartado": "var(--faint)" };
+  const cores = { "Em uso": "var(--s1)", "Disponível": "var(--s2)", "Reservado": "#8b5cf6", "Manutenção": "#d99a06", "Descartado": "var(--faint)" };
   const ordem = ["Em uso", "Disponível", "Reservado", "Manutenção", "Descartado"].filter(k => num(ps[k]));
   const split = `<div class="split" role="img" aria-label="${esc(ordem.map(k => `${k}: ${ps[k]}`).join(", "))}">${ordem.map(k => `<i style="width:${(num(ps[k]) / tot * 100).toFixed(2)}%;background:${cores[k]}"></i>`).join("")}</div>
     <div class="legend">${ordem.map(k => `<span><em style="background:${cores[k]}"></em>${esc(k)} ${num(ps[k])}</span>`).join("")}</div>`;
@@ -329,7 +336,7 @@ function cardForn() {
   const msg = F.msg ? `<div class="err">${esc(F.msg)}</div>` : "";
   if (F.etapa === "totp") return `<section class="card sc" data-s="fornecedores" aria-label="Fornecedores">${cab}
     <form class="flog" id="fFornTotp"><p class="muted">Digite o código de 6 dígitos do app autenticador (<b>Fornecedores TI</b>) para <b>${esc(F.email)}</b>.</p>
-      <input id="fTotpHub" name="codigo" class="code" style="letter-spacing:.3em;text-align:center;font-weight:800;font-size:20px" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required aria-label="Código do app autenticador">
+      <input id="fTotpHub" name="codigo" class="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required aria-label="Código do app autenticador">
       ${msg}
       <button class="btn" ${F.entrando ? "disabled" : ""}>${F.entrando ? "Confirmando…" : "Confirmar código"}</button>
       <button type="button" class="linkbtn" data-act="fsair">Usar outra conta</button></form></section>`;
@@ -404,26 +411,32 @@ function graficoHTML(d) {
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Chamados abertos e resolvidos por dia nos últimos 14 dias">${g}</svg>
   </section>`;
 }
+const MENU = [["helpdesk", "Helpdesk", "help"], ["ativos", "Gestão de Ativos", "box"], ["compras", "Compras", "cart"], ["fornecedores", "Fornecedores", "truck"], ["metricas", "Métricas", "metricas"], ["reenvios", "Reenvios", "reenvios"]];
+function nomeUsuario() { return ((S.d && S.d.nome) || "").trim() || S.user.email.split("@")[0].split(/[._-]+/).filter(Boolean).map(p => p[0].toUpperCase() + p.slice(1)).join(" "); }
 function topoHTML() {
-  return `<header class="top"><div class="bar3"></div><div class="topin">
-    <div class="brand"><div class="logo"><img src="img/logo-128.png" alt=""></div><div><b>Hub de TI</b><small>Grupo Zerbini</small></div></div>
+  const nome = nomeUsuario(), partes = nome.split(/\s+/);
+  const ini = (partes[0][0] + (partes.length > 1 ? partes[partes.length - 1][0] : "")).toUpperCase();
+  return `<header class="top"><div class="topin">
+    <div class="brand">${LOGO}<div><b>Hub de TI</b><small>Grupo Zerbini</small></div></div>
     <span class="upd" id="upd">${S.ultima ? "Atualizado há " + rel(new Date(S.ultima).toISOString()) : ""}</span>
     <button class="ib" id="bRef" data-act="atualizar" title="Atualizar agora" aria-label="Atualizar agora">${ICON("ref")}</button>
-    <button class="ib" data-act="tema" title="Tema claro/escuro" aria-label="Alternar tema">${ICON("moon")}</button>
+    ${BT_TEMA}
+    <div class="who" title="${esc(S.user.email)}"><span class="avatar" aria-hidden="true">${esc(ini)}</span><span>${esc(nome)}</span></div>
     <button class="ib" data-act="sair" title="Sair" aria-label="Sair">${ICON("out")}</button>
-  </div></header>`;
+  </div></header>
+  <nav class="tabs" aria-label="Sistemas"><div class="tabsin"><a class="active" href="./" aria-current="page">${ICON("dash")} Painel</a>${MENU.filter(m => URL_[m[0]]).map(([k, n, ic]) => `<a href="${esc(URL_[k])}" target="_blank" rel="noopener">${ICON(ic)} ${n}</a>`).join("")}</div></nav>`;
 }
+const RODAPE = `<footer class="rodape">© ${new Date().getFullYear()} Grupo Zerbini · Hub de TI</footer>`;
 function render() {
   const root = $("root");
   if (!S.user) { root.innerHTML = gateHTML(); return; }
   if (S.semAcesso) {
-    root.innerHTML = `<div class="gate"><div class="card"><div style="display:flex;gap:12px;align-items:center"><div class="logo"><img src="img/logo-128.png" alt=""></div><b style="color:var(--heading);font-size:18px">Hub de TI</b></div>
-      <h2>Sem acesso</h2><p>A conta <b>${esc(S.user.email)}</b> não está liberada para o Hub de TI.</p><button class="btn" data-act="sair">Sair</button></div></div>`;
+    root.innerHTML = molduraLogin(`<div class="card"><h2>Sem acesso</h2><p>A conta <b>${esc(S.user.email)}</b> não está liberada para o Hub de TI.</p><button class="btn" data-act="sair">Sair</button></div>`);
     return;
   }
   const d = S.d;
   if (!d) {
-    root.innerHTML = topoHTML() + `<main>${S.erro ? `<div class="err">${esc(S.erro)}</div>` : ""}<div class="sys">${'<div class="card sk" style="height:300px"></div>'.repeat(3)}</div></main>`;
+    root.innerHTML = topoHTML() + `<main>${S.erro ? `<div class="err">${esc(S.erro)}</div>` : ""}<div class="sys">${'<div class="card sk" style="height:300px"></div>'.repeat(3)}</div></main>${RODAPE}`;
     return;
   }
   // mantém o que estava sendo digitado no card de fornecedores ao redesenhar
@@ -436,7 +449,7 @@ function render() {
     <div class="hello"><h1>${saudacao()}, ${esc(primeiroNome(d))}.</h1><p><span class="faint">${esc(dataTxt.charAt(0).toUpperCase() + dataTxt.slice(1))} ·</span> ${resumoFrase(d)}</p></div>
     ${cardsHTML(d)}
     <div class="grid2">${atencaoHTML(d)}<div class="side">${tarefasHTML(d)}${graficoHTML(d)}</div></div>
-  </main>`;
+  </main>${RODAPE}`;
   document.querySelectorAll("#fForn input,#fFornTotp input").forEach(i => { if (guard[i.name] && i.name !== "email") i.value = guard[i.name]; });
   if (foco) { const el = document.querySelector(`#fForn [name="${foco}"],#fFornTotp [name="${foco}"]`); if (el) el.focus(); }
 }

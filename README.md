@@ -33,7 +33,8 @@ A lista **Precisa de você** junta tudo, do mais urgente para o menos urgente, e
 ## Estrutura
 
 ```
-www/index.html      página e estilos
+www/index.html      página e estilos (mesma fonte, cores e componentes do Helpdesk)
+www/img/            logos e arte do login, iguais aos do Helpdesk
 www/app.js          login, leitura do resumo, tela
 www/config.js       URL e chave pública do Supabase, endereços dos sistemas
 www/vendor/         supabase-js

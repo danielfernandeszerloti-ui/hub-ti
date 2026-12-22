@@ -21,9 +21,9 @@
 
   // ---------- visual (cor do card, etiqueta e ícone) ----------
   document.head.insertAdjacentHTML("beforeend", `<style>
-    .sc[data-s="reenvios"] .stripe{background:linear-gradient(90deg,#f59e0b,#ef4444)}
-    .sc[data-s="reenvios"] .sico{color:#f59e0b;background:rgba(245,158,11,.14)}
-    .tag.reenvios{color:#d97706;background:rgba(245,158,11,.14)}
+    .sc[data-s="reenvios"] .stripe{background:#d99a06}
+    .sc[data-s="reenvios"] .sico{color:var(--amar);background:var(--amar-soft)}
+    .tag.reenvios{color:var(--amar);background:var(--amar-soft)}
   </style>`);
   document.body.insertAdjacentHTML("beforeend", `<svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <symbol id="i-reenvios" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -112,7 +112,7 @@
         <button class="btn" ${R.entrando ? "disabled" : ""}>${R.entrando ? "Entrando…" : "Conectar reenvios"}</button></form></section>`;
     if (R.mfa) return `<section class="card sc" data-s="reenvios" aria-label="Reenvios">${cab}
       <form class="flog" id="fReenv2fa"><p class="muted">Digite o código de 6 dígitos do app autenticador (Zerbini Reenvios).</p>
-        <input name="codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" required aria-label="Código do app autenticador" style="text-align:center;letter-spacing:.3em;font-weight:600">
+        <input name="codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" required aria-label="Código do app autenticador" class="code">
         ${msg}
         <button class="btn" ${R.entrando ? "disabled" : ""}>${R.entrando ? "Verificando…" : "Verificar código"}</button>
         <button type="button" class="linkbtn" style="font-size:12px" data-act="rsair">Cancelar</button></form></section>`;
