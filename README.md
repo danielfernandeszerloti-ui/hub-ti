@@ -1,4 +1,4 @@
-# Hub de TI — Grupo Zerbini
+# Zerbini Hub de TI
 
 Painel único em **ti.grupozerbini.com.br** com o que precisa de atenção nos sistemas de TI:
 

@@ -1,4 +1,4 @@
-// Hub de TI — card "Reenvios" (SAC)
+// Zerbini Hub de TI — card "Reenvios" (SAC)
 // Carregado DEPOIS do app.js (e do metricas.js). Acrescenta ao Hub o card do Sistema de Reenvios
 // e os reenvios parados na lista "Precisa de você".
 //

@@ -1,4 +1,4 @@
-// Hub de TI — Grupo Zerbini
+// Zerbini Hub de TI — Grupo Zerbini
 // Painel único com o que precisa de atenção no Helpdesk, na Gestão de Ativos, nas Solicitações de Compra e em Fornecedores.
 // Os números vêm da função hub_resumo() do banco, que respeita as regras de acesso de quem está logado.
 "use strict";
@@ -65,7 +65,7 @@ const BT_TEMA = `<button type="button" class="ib" data-act="tema" title="Tema cl
 // moldura da tela de entrada, igual à do Helpdesk: arte à esquerda, marca e cartão à direita
 function molduraLogin(cartao) {
   return `<div class="gate"><div class="gside"><img src="img/parede-tech.svg" alt=""><div class="gcap"><span>TI · Grupo Zerbini</span><p>Tudo o que precisa de atenção nos sistemas de TI, em um só painel.</p></div></div>
-    <div class="gform">${BT_TEMA}<div class="gbrand">${LOGO}<div><h1>Hub de TI</h1><p>Painel dos sistemas do Grupo Zerbini</p></div></div>
+    <div class="gform">${BT_TEMA}<div class="gbrand">${LOGO}<div><h1>Zerbini Hub de TI</h1><p>Painel dos sistemas do Grupo Zerbini</p></div></div>
     ${cartao}</div></div>`;
 }
 function gateHTML() {
@@ -448,7 +448,7 @@ function topoHTML() {
   const nome = nomeUsuario(), partes = nome.split(/\s+/);
   const ini = (partes[0][0] + (partes.length > 1 ? partes[partes.length - 1][0] : "")).toUpperCase();
   return `<header class="top"><div class="topin">
-    <div class="brand">${LOGO}<div><b>Hub de TI</b><small>Grupo Zerbini</small></div></div>
+    <div class="brand">${LOGO}<div><b>Zerbini Hub de TI</b><small>Grupo Zerbini</small></div></div>
     <span class="upd" id="upd">${S.ultima ? "Atualizado há " + rel(new Date(S.ultima).toISOString()) : ""}</span>
     <button class="ib" id="bRef" data-act="atualizar" title="Atualizar agora" aria-label="Atualizar agora">${ICON("ref")}</button>
     ${BT_TEMA}
@@ -457,12 +457,12 @@ function topoHTML() {
   </div></header>
   <nav class="tabs" aria-label="Sistemas"><div class="tabsin"><a ${naPerm ? "" : `class="active" aria-current="page"`} href="#">${ICON("dash")} Painel</a>${!S.d ? "" : MENU.filter(m => URL_[m[0]] && tem(m[0])).map(([k, n, ic]) => `<a href="${esc(URL_[k])}" target="_blank" rel="noopener">${ICON(ic)} ${n}</a>`).join("")}${S.d && S.d.admin ? `<a class="perm${naPerm ? " active" : ""}" ${naPerm ? `aria-current="page"` : ""} href="#permissoes">${ICON("lock")} Permissões</a>` : ""}</div></nav>`;
 }
-const RODAPE = `<footer class="rodape">© ${new Date().getFullYear()} Grupo Zerbini · Hub de TI</footer>`;
+const RODAPE = `<footer class="rodape">© ${new Date().getFullYear()} Grupo Zerbini · Zerbini Hub de TI</footer>`;
 function render() {
   const root = $("root");
   if (!S.user) { root.innerHTML = gateHTML(); return; }
   if (S.semAcesso) {
-    root.innerHTML = molduraLogin(`<div class="card"><h2>Sem acesso</h2><p>A conta <b>${esc(S.user.email)}</b> não está liberada para o Hub de TI.</p><button class="btn" data-act="sair">Sair</button></div>`);
+    root.innerHTML = molduraLogin(`<div class="card"><h2>Sem acesso</h2><p>A conta <b>${esc(S.user.email)}</b> não está liberada para o Zerbini Hub de TI.</p><button class="btn" data-act="sair">Sair</button></div>`);
     return;
   }
   const d = S.d;
