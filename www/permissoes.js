@@ -1,4 +1,4 @@
-// Hub de TI — aba "Permissões" (só administradores do hub)
+// Zerbini Hub de TI — aba "Permissões" (só administradores do hub)
 // Carregado ANTES do app.js, que chama renderPermissoes(). Quem entra no hub e quais sistemas cada pessoa vê.
 // A regra fica no banco: as funções hub_acesso_* recusam quem não é administrador.
 "use strict";

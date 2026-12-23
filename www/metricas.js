@@ -1,4 +1,4 @@
-// Hub de TI — card "Métricas Marketplace"
+// Zerbini Hub de TI — card "Métricas Marketplace"
 // Carregado DEPOIS do app.js. Acrescenta ao Hub o card do dashboard de métricas
 // (Shopee, TikTok, Mercado Livre...) e os itens críticos na lista "Precisa de você".
 //
