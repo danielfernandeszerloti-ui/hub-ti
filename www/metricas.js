@@ -54,6 +54,7 @@
   }
 
   async function carregarMet() {
+    if (!tem("metricas")) return;
     if (!M.token && !(await renovar())) return;
     try { M.d = await api("resumo", "GET", null, M.token); M.erro = ""; }
     catch (e) {
@@ -92,6 +93,7 @@
   // ---------- card ----------
   const fData = iso => iso ? iso.split("-").reverse().slice(0, 2).join("/") : "—";
   function cardMet() {
+    if (!tem("metricas")) return "";
     const cab = `<div class="stripe"></div>
       <div class="sch"><div class="sico">${ICON("metricas")}</div><div><b>Métricas Marketplace</b><small>reputação das lojas</small></div>
         <a class="open" href="${esc(DASH)}" target="_blank" rel="noopener">Abrir ${ICON("ext")}</a></div>`;
@@ -123,7 +125,7 @@
   // ---------- itens para "Precisa de você" ----------
   const fmtMeta = f => `${f.metrica} ${f.valor} (meta ${f.tipo}${f.meta})`;
   function itensMet() {
-    const d = M.d; if (!d) return [];
+    const d = M.d; if (!d || !tem("metricas")) return [];
     const it = (d.itens || []).map(r => ({
       s: "metricas", t: `${r.loja} · ${r.marketplace}`,
       m: [r.penalidade && "Penalidade: " + r.penalidade, ...r.fora.map(fmtMeta),
@@ -150,7 +152,7 @@
   const _atencaoHTML = window.atencaoHTML;
   window.atencaoHTML = function (d) {
     let h = _atencaoHTML(d).replace(/<span class="tag metricas">[^<]*<\/span>/g, '<span class="tag metricas">Métricas</span>');
-    if (M.d) {
+    if (M.d && tem("metricas")) {
       const n = itensMet().length, on = S.filtro === "metricas";
       const chip = `<button class="chip ${on ? "on" : ""}" data-act="filtro" data-v="metricas" aria-pressed="${on}">Métricas ${n}</button>`;
       h = h.replace(/(<div class="filt">[\s\S]*?)(<\/div>)/, `$1${chip}$2`);
@@ -159,7 +161,7 @@
   };
   const _resumoFrase = window.resumoFrase;
   window.resumoFrase = function (d) {
-    const base = _resumoFrase(d); const d2 = M.d; if (!d2) return base;
+    const base = _resumoFrase(d); const d2 = M.d; if (!d2 || !tem("metricas")) return base;
     const p = [];
     if (num(d2.lojasForaMeta)) p.push(`<b>${plural(num(d2.lojasForaMeta), "loja", "lojas")}</b> de marketplace fora da meta`);
     if (num(d2.penalidadesPendentes)) p.push(`<b>${plural(num(d2.penalidadesPendentes), "penalidade pendente", "penalidades pendentes")}</b>`);

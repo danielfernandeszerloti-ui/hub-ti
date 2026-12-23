@@ -2,7 +2,7 @@
 // Painel único com o que precisa de atenção no Helpdesk, na Gestão de Ativos, nas Solicitações de Compra e em Fornecedores.
 // Os números vêm da função hub_resumo() do banco, que respeita as regras de acesso de quem está logado.
 "use strict";
-const VERSAO = "1.4.0";
+const VERSAO = "1.5.0";
 const CFG = window.HUB_CONFIG;
 const URL_ = CFG.sistemas;
 const sb = supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: "hub-ti-auth" } });
@@ -13,6 +13,9 @@ const FN = CFG.fornecedores;
 const sbF = supabase.createClient(FN.supabaseUrl, FN.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: "hub-gf-auth" } });
 const F = { user: null, d: null, erro: "", msg: "", entrando: false, etapa: "login", factorId: null, email: lsGet("hub_forn_email") || "" };
 const S = { user: null, d: null, erro: "", semAcesso: false, carregando: false, filtro: "tudo", ultima: null };
+// Sistemas liberados para quem está logado (aba Permissões). Antes do resumo chegar ainda não se sabe, então não bloqueia.
+const tem = k => !S.d || !S.d.sistemas || S.d.sistemas.includes(k);
+const telaPermissoes = () => location.hash === "#permissoes" && !!(S.d && S.d.admin);
 const L = { etapa: "email", email: lsGet("hub_email") || "", senha: false, msg: "" };
 
 // ---------- utilidades ----------
@@ -106,7 +109,7 @@ async function carregar(silencioso) {
   try {
     const [{ data, error }] = await Promise.all([sb.rpc("hub_resumo"), carregarForn()]);
     if (error) { if (/Sem acesso/i.test(error.message)) { S.semAcesso = true; S.d = null; } else throw error; }
-    else { S.d = data; S.semAcesso = false; S.erro = ""; S.ultima = Date.now(); }
+    else { S.d = { helpdesk: {}, tarefas: {}, ativos: {}, compras: {}, ...data }; S.semAcesso = false; S.erro = ""; S.ultima = Date.now(); }
   } catch (e) { console.error(e); S.erro = "Não foi possível atualizar agora. Tentando de novo em instantes."; if (!silencioso) setTimeout(() => carregar(true), 15000); }
   S.carregando = false; render();
 }
@@ -126,7 +129,7 @@ async function verificarForn() {
   F.user = session.user; F.etapa = "ok"; return true;
 }
 async function carregarForn() {
-  if (!F.user) return;
+  if (!F.user || !tem("fornecedores")) return;
   try {
     console.info("[hub-forn] lendo dados");
     const eu = await sbF.rpc("gf_eu"); if (eu.error) throw eu.error;
@@ -249,7 +252,7 @@ function atencao(d) {
     const peso = s.urgente ? 1 : s.status === "aguardando_aprovacao" || s.status === "comprovante_enviado" ? 2 : 3;
     it.push({ s: "compras", t: `${cod(s.id)} · ${s.titulo}`, m: [s.solicitante, FC_ST[s.status], s.valor_estimado ? brl(s.valor_estimado) : ""].filter(Boolean).join(" · "), w: s.urgente ? "Urgente" : prazo != null ? (prazo < 0 ? "Prazo passou" : "Até " + fDia(s.necessario_ate)) : "Há " + rel(s.criado_em), cls: s.urgente || (prazo != null && prazo < 0) ? "bad" : peso === 2 ? "warn" : "soft", peso, href: link.sol(s.id) });
   });
-  const fd = F.d;
+  const fd = tem("fornecedores") && F.d;
   if (fd) {
     // alertas das automações (vencimento, renovação, cancelamento, não recebida, duplicada, aumento de valor, licenças)
     fd.alertas.forEach(a => it.push({ s: "fornecedores", t: a.titulo, m: a.detalhe, w: a.nivel === "critico" ? "Crítico" : "Há " + rel(a.criado_em), cls: a.nivel === "critico" ? "bad" : "warn", peso: a.nivel === "critico" ? 0 : 2, href: link.fn(GF_AL[a.tipo] || "alertas") }));
@@ -271,7 +274,7 @@ function resumoFrase(d) {
   const aprov = num(d.ativos.compras_aprovar) + num(d.compras.aprovar);
   if (aprov) p.push(`<b>${plural(aprov, "compra", "compras")}</b> aguardando aprovação`);
   if (num(d.compras.conferir)) p.push(`<b>${plural(num(d.compras.conferir), "comprovante", "comprovantes")}</b> para conferir`);
-  if (F.d) {
+  if (tem("fornecedores") && F.d) {
     if (F.d.aprovar.length) p.push(`<b>${plural(F.d.aprovar.length, "fatura de TI", "faturas de TI")}</b> para aprovar`);
     if (F.d.vencidas.length) p.push(`<b>${plural(F.d.vencidas.length, "fatura de TI vencida", "faturas de TI vencidas")}</b>`);
     if (F.d.foraDoAr.length) p.push(`<b>${plural(F.d.foraDoAr.length, "serviço", "serviços")}</b> de fornecedor com problema`);
@@ -303,7 +306,7 @@ function cardsHTML(d) {
   const vencem = (a.vencimentos || []).length;
   const abertoFc = num(c.aprovar) + num(c.para_comprar) + num(c.aguardando_comprovante) + num(c.conferir);
   return `<div class="sys">
-    ${cardSistema("helpdesk", "Helpdesk", "chamados.grupozerbini.com.br", "help", h.abertos, "chamados em aberto", [
+    ${!tem("helpdesk") ? "" : cardSistema("helpdesk", "Helpdesk", "chamados.grupozerbini.com.br", "help", h.abertos, "chamados em aberto", [
       met("SLA vencido", h.sla_vencido, link.hd("painel"), "bad"),
       met("Novos ou não lidos", Math.max(num(h.novos), num(h.nao_lidos)), link.hd("painel"), "warn"),
       met("Vencem hoje", h.sla_hoje, link.hd("painel"), "warn"),
@@ -311,21 +314,21 @@ function cardsHTML(d) {
       met("Aguardando aprovação da gerência", h.aprovacao, link.hd("painel")),
       met("Minhas tarefas atrasadas", d.tarefas.atrasadas, link.hd("hoje"), "bad"),
     ], "", `Últimos 7 dias: <b>${num(h.abertos_7d)}</b> abertos · <b>${num(h.resolvidos_7d)}</b> resolvidos`)}
-    ${cardSistema("ativos", "Gestão de Ativos", "ativos.grupozerbini.com.br", "box", a.total, "ativos no inventário", [
+    ${!tem("ativos") ? "" : cardSistema("ativos", "Gestão de Ativos", "ativos.grupozerbini.com.br", "box", a.total, "ativos no inventário", [
       met("Compras para aprovar", a.compras_aprovar, link.aprov(), "warn"),
       met("Compras em andamento", a.compras_andamento, link.aprov()),
       met("Onboardings em aberto", a.onboardings, link.ga(), "warn"),
       met("Garantias e licenças a vencer", vencem, link.ga(), "warn"),
       met("Itens abaixo do estoque mínimo", (a.estoque_baixo || []).length, link.ga(), "bad"),
     ], split, "")}
-    ${cardSistema("compras", "Solicitações de Compra", "compras.grupozerbini.com.br", "cart", abertoFc, "solicitações em andamento", [
+    ${!tem("compras") ? "" : cardSistema("compras", "Solicitações de Compra", "compras.grupozerbini.com.br", "cart", abertoFc, "solicitações em andamento", [
       met("Aguardando aprovação", c.aprovar, link.fc("aprovacoes"), "warn"),
       met("Para comprar", c.para_comprar, link.fc("andamento"), "warn"),
       met("Aguardando comprovante", c.aguardando_comprovante, link.fc("todas")),
       met("Comprovantes para conferir", c.conferir, link.fc("conferencia"), "warn"),
       met("Assinaturas ativas", c.assinaturas, link.fc("assinaturas"), "ok"),
     ], "", num(c.valor_aberto) ? `Valor estimado em aberto: <b>${esc(brl(c.valor_aberto))}</b>` : "Nenhum valor em aberto")}
-    ${cardForn()}
+    ${tem("fornecedores") ? cardForn() : ""}
   </div>`;
 }
 
@@ -365,7 +368,7 @@ function atencaoHTML(d) {
   const chip = (k, l) => `<button class="chip ${S.filtro === k ? "on" : ""}" data-act="filtro" data-v="${k}" aria-pressed="${S.filtro === k}">${l} ${cont[k]}</button>`;
   return `<section class="card panel" aria-label="Precisa de você">
     <div class="ph"><h2>Precisa de você</h2><span class="cnt">mais urgente primeiro</span></div>
-    <div class="filt">${chip("tudo", "Tudo")}${chip("helpdesk", "Helpdesk")}${chip("ativos", "Ativos")}${chip("compras", "Compras")}${F.d ? chip("fornecedores", "Fornecedores") : ""}</div>
+    <div class="filt">${chip("tudo", "Tudo")}${tem("helpdesk") ? chip("helpdesk", "Helpdesk") : ""}${tem("ativos") ? chip("ativos", "Ativos") : ""}${tem("compras") ? chip("compras", "Compras") : ""}${tem("fornecedores") && F.d ? chip("fornecedores", "Fornecedores") : ""}</div>
     ${lista.length ? `<ul class="att">${lista.slice(0, 14).map(i => `<li><a href="${esc(i.href)}" target="_blank" rel="noopener">
       <span class="tag ${i.s}">${{ helpdesk: "Helpdesk", ativos: "Ativos", compras: "Compras", fornecedores: "Fornec." }[i.s]}</span>
       <span class="t" title="${esc(i.t)}">${esc(i.t)}</span>
@@ -414,6 +417,7 @@ function graficoHTML(d) {
 const MENU = [["helpdesk", "Helpdesk", "help"], ["ativos", "Gestão de Ativos", "box"], ["compras", "Compras", "cart"], ["fornecedores", "Fornecedores", "truck"], ["metricas", "Métricas", "metricas"], ["reenvios", "Reenvios", "reenvios"]];
 function nomeUsuario() { return ((S.d && S.d.nome) || "").trim() || S.user.email.split("@")[0].split(/[._-]+/).filter(Boolean).map(p => p[0].toUpperCase() + p.slice(1)).join(" "); }
 function topoHTML() {
+  const naPerm = telaPermissoes();
   const nome = nomeUsuario(), partes = nome.split(/\s+/);
   const ini = (partes[0][0] + (partes.length > 1 ? partes[partes.length - 1][0] : "")).toUpperCase();
   return `<header class="top"><div class="topin">
@@ -424,7 +428,7 @@ function topoHTML() {
     <div class="who" title="${esc(S.user.email)}"><span class="avatar" aria-hidden="true">${esc(ini)}</span><span>${esc(nome)}</span></div>
     <button class="ib" data-act="sair" title="Sair" aria-label="Sair">${ICON("out")}</button>
   </div></header>
-  <nav class="tabs" aria-label="Sistemas"><div class="tabsin"><a class="active" href="./" aria-current="page">${ICON("dash")} Painel</a>${MENU.filter(m => URL_[m[0]]).map(([k, n, ic]) => `<a href="${esc(URL_[k])}" target="_blank" rel="noopener">${ICON(ic)} ${n}</a>`).join("")}</div></nav>`;
+  <nav class="tabs" aria-label="Sistemas"><div class="tabsin"><a ${naPerm ? "" : `class="active" aria-current="page"`} href="#">${ICON("dash")} Painel</a>${!S.d ? "" : MENU.filter(m => URL_[m[0]] && tem(m[0])).map(([k, n, ic]) => `<a href="${esc(URL_[k])}" target="_blank" rel="noopener">${ICON(ic)} ${n}</a>`).join("")}${S.d && S.d.admin ? `<a class="perm${naPerm ? " active" : ""}" ${naPerm ? `aria-current="page"` : ""} href="#permissoes">${ICON("lock")} Permissões</a>` : ""}</div></nav>`;
 }
 const RODAPE = `<footer class="rodape">© ${new Date().getFullYear()} Grupo Zerbini · Hub de TI</footer>`;
 function render() {
@@ -439,6 +443,7 @@ function render() {
     root.innerHTML = topoHTML() + `<main>${S.erro ? `<div class="err">${esc(S.erro)}</div>` : ""}<div class="sys">${'<div class="card sk" style="height:300px"></div>'.repeat(3)}</div></main>${RODAPE}`;
     return;
   }
+  if (telaPermissoes()) { renderPermissoes(root); return; }
   // mantém o que estava sendo digitado no card de fornecedores ao redesenhar
   const ae = document.activeElement;
   const foco = ae && ae.tagName === "INPUT" && ae.name && ae.closest("#fForn,#fFornTotp") ? ae.name : null;
@@ -446,9 +451,9 @@ function render() {
   const dataTxt = new Date().toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" });
   root.innerHTML = topoHTML() + `<main>
     ${S.erro ? `<div class="err" style="margin-bottom:12px">${esc(S.erro)}</div>` : ""}
-    <div class="hello"><h1>${saudacao()}, ${esc(primeiroNome(d))}.</h1><p><span class="faint">${esc(dataTxt.charAt(0).toUpperCase() + dataTxt.slice(1))} ·</span> ${resumoFrase(d)}</p></div>
-    ${cardsHTML(d)}
-    <div class="grid2">${atencaoHTML(d)}<div class="side">${tarefasHTML(d)}${graficoHTML(d)}</div></div>
+    <div class="hello"><h1>${saudacao()}, ${esc(primeiroNome(d))}.</h1><p><span class="faint">${esc(dataTxt.charAt(0).toUpperCase() + dataTxt.slice(1))}${d.sistemas && !d.sistemas.length ? "</span>" : ` ·</span> ${resumoFrase(d)}`}</p></div>
+    ${d.sistemas && !d.sistemas.length ? `<section class="card panel" style="margin-top:20px"><div class="empty"><b>Nenhum sistema liberado</b>Peça à TI para liberar os sistemas que você usa.</div></section>` : `${cardsHTML(d)}
+    <div class="grid2${tem("helpdesk") ? "" : " so1"}">${atencaoHTML(d)}${tem("helpdesk") ? `<div class="side">${tarefasHTML(d)}${graficoHTML(d)}</div>` : ""}</div>`}
   </main>${RODAPE}`;
   document.querySelectorAll("#fForn input,#fFornTotp input").forEach(i => { if (guard[i.name] && i.name !== "email") i.value = guard[i.name]; });
   if (foco) { const el = document.querySelector(`#fForn [name="${foco}"],#fFornTotp [name="${foco}"]`); if (el) el.focus(); }
@@ -476,9 +481,11 @@ document.addEventListener("click", async e => {
 
 // ---------- início ----------
 try { localStorage.removeItem("hub-forn-auth"); } catch (e) { }   // sessão do sistema de fornecedores antigo
+// espera metricas.js e reenvios.js, que acrescentam os cartões deles, antes da primeira leitura
+const pronto = new Promise(ok => document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", ok, { once: true }) : ok());
 sb.auth.onAuthStateChange((ev, sess) => {
   const u = sess && sess.user;
-  if (u && (!S.user || S.user.id !== u.id)) { S.user = u; S.d = null; render(); setTimeout(() => carregar().then(() => { if (!S.semAcesso) ouvir(); }), 0); }
+  if (u && (!S.user || S.user.id !== u.id)) { S.user = u; S.d = null; render(); setTimeout(() => pronto.then(() => carregar()).then(() => { if (!S.semAcesso) ouvir(); }), 0); }
   else if (!u && S.user) { S.user = null; S.d = null; render(); }
 });
 verificarForn().then(ok => { if (ok && S.user) carregarForn().then(render); else if (S.user) render(); }).catch(e => console.error(e));

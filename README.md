@@ -18,10 +18,10 @@ A lista **Precisa de você** junta tudo, do mais urgente para o menos urgente, e
 - Fornecedores fica em outro projeto Supabase (`ivxclpslwrzjwrbucftg`, outra conta): o cartão pede o login do sistema de fornecedores (e-mail e senha) uma vez e guarda a sessão à parte. Os números são lidos direto das tabelas `fornecedores`, `contratos`, `incidentes` e `servicos`, com as regras de acesso daquele banco.
 - Os dados vêm da função `hub_resumo()` do banco (`supabase/20261110_hub_ti.sql`):
   - é **SECURITY INVOKER**: cada contagem passa pelas regras de acesso (RLS) de quem está logado, então o hub nunca mostra algo que a pessoa não veria nos próprios sistemas;
-  - só funciona para e-mails na tabela `hub_acesso` (hoje, só o Daniel). Para liberar outra pessoa:
-    ```sql
-    insert into public.hub_acesso(email) values ('nome.sobrenome@grupozerbini.com.br');
-    ```
+  - só funciona para e-mails na tabela `hub_acesso` e só traz os sistemas liberados para a pessoa.
+- **Permissões** (aba visível só para administradores do hub): libera pessoas, escolhe os sistemas de cada uma e define outros administradores. As funções estão em `supabase/20261223_hub_permissoes.sql`.
+  - Controla **o que o hub mostra** (menu, cartões, listas). Não bloqueia quem abre direto o endereço de um sistema: lá valem o login e os perfis do próprio sistema.
+  - Quem nunca entrou no Helpdesk ainda não tem conta e precisa entrar lá uma vez antes de usar o hub.
 - A página tem Content-Security-Policy: só carrega scripts do próprio site e só conversa com o Supabase.
 
 ## Publicação
@@ -36,7 +36,8 @@ A lista **Precisa de você** junta tudo, do mais urgente para o menos urgente, e
 www/index.html      página e estilos (mesma fonte, cores e componentes do Helpdesk)
 www/img/            logos e arte do login, iguais aos do Helpdesk
 www/app.js          login, leitura do resumo, tela
+www/permissoes.js   tela de permissões (administradores)
 www/config.js       URL e chave pública do Supabase, endereços dos sistemas
 www/vendor/         supabase-js
-supabase/           migração do banco (já aplicada)
+supabase/           migrações do banco
 ```
