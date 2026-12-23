@@ -2,7 +2,7 @@
 // Painel único com o que precisa de atenção no Helpdesk, na Gestão de Ativos, nas Solicitações de Compra e em Fornecedores.
 // Os números vêm da função hub_resumo() do banco, que respeita as regras de acesso de quem está logado.
 "use strict";
-const VERSAO = "1.5.0";
+const VERSAO = "1.6.0";
 const CFG = window.HUB_CONFIG;
 const URL_ = CFG.sistemas;
 const sb = supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: "hub-ti-auth" } });
@@ -119,7 +119,7 @@ async function carregar(silencioso) {
 async function verificarForn() {
   console.info("[hub-forn] verificando sessão");
   const { data: { session } } = await sbF.auth.getSession();
-  if (!session) { F.user = null; F.d = null; F.etapa = "login"; return false; }
+  if (!session) { F.user = null; F.d = null; F.fc = null; F.etapa = "login"; return false; }
   F.email = session.user.email || F.email;
   const [{ data: aal }, { data: fl }] = await Promise.all([sbF.auth.mfa.getAuthenticatorAssuranceLevel(), sbF.auth.mfa.listFactors()]);
   const totp = ((fl && fl.totp) || []).filter(x => x.status === "verified");
@@ -134,8 +134,8 @@ async function carregarForn() {
     console.info("[hub-forn] lendo dados");
     const eu = await sbF.rpc("gf_eu"); if (eu.error) throw eu.error;
     console.info("[hub-forn] gf_eu", eu.data);
-    if (!eu.data.mfa) { F.user = null; F.d = null; F.etapa = "totp"; F.msg = "Por segurança, confirme o código do autenticador (vale por 7 dias)."; return; }
-    if (!eu.data.papel) { F.d = null; F.erro = "Sua conta não está na equipe do sistema de Fornecedores. Peça acesso ao administrador."; return; }
+    if (!eu.data.mfa) { F.user = null; F.d = null; F.fc = null; F.etapa = "totp"; F.msg = "Por segurança, confirme o código do autenticador (vale por 7 dias)."; return; }
+    if (!eu.data.papel) { F.d = null; F.fc = null; F.erro = "Sua conta não está na equipe do sistema de Fornecedores. Peça acesso ao administrador."; return; }
     const hoje = hojeISO(), mes = hoje.slice(0, 7) + "-01";
     const [fo, fa, fm, ct, al, ic, sv] = await Promise.all([
       sbF.from("gf_fornecedores").select("id,razao_social,nome_fantasia,ativo"),
@@ -168,12 +168,38 @@ async function carregarForn() {
       foraDoAr: (sv.data || []).map(x => ({ ...x, fornecedor: nome[x.fornecedor_id] || "" })),
     };
     F.erro = "";
+    await carregarComprasFc();
   } catch (e) {
     console.error(e);
-    if (/JWT|token|401|refresh/i.test(String(e.message || e.code))) { await sbF.auth.signOut(); F.user = null; F.d = null; F.etapa = "login"; }
+    if (/JWT|token|401|refresh/i.test(String(e.message || e.code))) { await sbF.auth.signOut(); F.user = null; F.d = null; F.fc = null; F.etapa = "login"; }
     else F.erro = "Não foi possível ler os dados de fornecedores agora.";
   }
 }
+// Solicitações de Compra: desde a v2.2.0 do Compras, ficam no mesmo projeto do Fornecedores (ypegracrmbiuvvhlxzyh).
+// A sessão do Fornecedores (senha + autenticador) também vale para ler as solicitações, respeitando as regras do Compras:
+// Financeiro e administradores do Compras veem todas; os demais, as próprias e (gestor/admin de TI) as do setor TI.
+const FC_ABERTAS = ["aguardando_aprovacao", "reprovada", "aprovada", "comprada", "comprovante_enviado"];
+async function carregarComprasFc() {
+  try {
+    const { data, error } = await sbF.from("fc_solicitacoes")
+      .select("id,titulo,solicitante_nome,setor,status,urgente,necessario_ate,quem_compra,valor_estimado,valor_pago,recorrencia,assinatura_encerrada_em,criado_em")
+      .or("status.in.(" + FC_ABERTAS.join(",") + "),and(recorrencia.neq.unica,status.in.(comprada,comprovante_enviado,finalizada))")
+      .order("id", { ascending: false }).limit(1000);
+    if (error) throw error;
+    const ab = data.filter(x => FC_ABERTAS.includes(x.status));
+    F.fc = {
+      aprovar: ab.filter(x => x.status === "aguardando_aprovacao").length,
+      para_comprar: ab.filter(x => x.status === "aprovada" && x.quem_compra === "financeiro").length,
+      aguardando_comprovante: ab.filter(x => x.status === "comprada" || (x.status === "aprovada" && x.quem_compra === "solicitante")).length,
+      conferir: ab.filter(x => x.status === "comprovante_enviado").length,
+      assinaturas: data.filter(x => x.recorrencia && x.recorrencia !== "unica" && !x.assinatura_encerrada_em && ["comprada", "comprovante_enviado", "finalizada"].includes(x.status)).length,
+      valor_aberto: ab.filter(x => x.status !== "reprovada").reduce((t, x) => t + Number(x.valor_estimado || 0), 0),
+      lista: ab.filter(x => x.status !== "reprovada").map(x => ({ ...x, solicitante: x.solicitante_nome })),
+    };
+  } catch (e) { console.error("[hub-compras]", e); F.fc = null; }
+}
+// sem o card de Fornecedores conectado, o Hub não lê as solicitações (as do projeto antigo não valem mais)
+const comprasHub = () => F.fc || {};
 // evita ficar "Entrando…" para sempre se a conexão travar
 const comTempo = (p, ms = 20000) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("tempo")), ms))]);
 async function loginForn(f) {
@@ -204,7 +230,7 @@ let canal = null, rtTimer = null, relogio = null;
 function ouvir() {
   if (canal) return;
   canal = sb.channel("hub");
-  ["hd_chamados", "hd_tarefas", "onboarding_compras", "onboardings", "fc_solicitacoes", "ativos"].forEach(t =>
+  ["hd_chamados", "hd_tarefas", "onboarding_compras", "onboardings", "ativos"].forEach(t =>
     canal.on("postgres_changes", { event: "*", schema: "public", table: t }, () => { clearTimeout(rtTimer); rtTimer = setTimeout(() => carregar(true), 1500); }));
   canal.subscribe();
   clearInterval(relogio);
@@ -247,7 +273,7 @@ function atencao(d) {
     const n = o.data_admissao ? diasAte(o.data_admissao) : null;
     it.push({ s: "ativos", t: `Onboarding #${o.numero} · ${o.nome}`, m: [o.departamento, ONB_ST[o.status] || o.status].filter(Boolean).join(" · "), w: n == null ? "Sem data" : n < 0 ? "Admissão passou" : n === 0 ? "Admissão hoje" : "Admissão em " + plural(n, "dia", "dias"), cls: n != null && n <= 2 ? "bad" : n != null && n <= 7 ? "warn" : "soft", peso: n != null && n <= 2 ? 1 : 2, href: link.onb(o.numero) });
   });
-  (d.compras.lista || []).forEach(s => {
+  (comprasHub().lista || []).forEach(s => {
     const prazo = s.necessario_ate ? diasAte(s.necessario_ate) : null;
     const peso = s.urgente ? 1 : s.status === "aguardando_aprovacao" || s.status === "comprovante_enviado" ? 2 : 3;
     it.push({ s: "compras", t: `${cod(s.id)} · ${s.titulo}`, m: [s.solicitante, FC_ST[s.status], s.valor_estimado ? brl(s.valor_estimado) : ""].filter(Boolean).join(" · "), w: s.urgente ? "Urgente" : prazo != null ? (prazo < 0 ? "Prazo passou" : "Até " + fDia(s.necessario_ate)) : "Há " + rel(s.criado_em), cls: s.urgente || (prazo != null && prazo < 0) ? "bad" : peso === 2 ? "warn" : "soft", peso, href: link.sol(s.id) });
@@ -271,9 +297,9 @@ function resumoFrase(d) {
   if (num(d.helpdesk.sla_vencido)) p.push(`<b>${plural(num(d.helpdesk.sla_vencido), "chamado", "chamados")}</b> com SLA vencido`);
   if (num(d.helpdesk.nao_lidos)) p.push(`<b>${plural(num(d.helpdesk.nao_lidos), "chamado não lido", "chamados não lidos")}</b>`);
   if (num(d.tarefas.atrasadas)) p.push(`<b>${plural(num(d.tarefas.atrasadas), "tarefa atrasada", "tarefas atrasadas")}</b>`);
-  const aprov = num(d.ativos.compras_aprovar) + num(d.compras.aprovar);
+  const fcH = comprasHub(), aprov = num(d.ativos.compras_aprovar) + num(fcH.aprovar);
   if (aprov) p.push(`<b>${plural(aprov, "compra", "compras")}</b> aguardando aprovação`);
-  if (num(d.compras.conferir)) p.push(`<b>${plural(num(d.compras.conferir), "comprovante", "comprovantes")}</b> para conferir`);
+  if (num(fcH.conferir)) p.push(`<b>${plural(num(fcH.conferir), "comprovante", "comprovantes")}</b> para conferir`);
   if (tem("fornecedores") && F.d) {
     if (F.d.aprovar.length) p.push(`<b>${plural(F.d.aprovar.length, "fatura de TI", "faturas de TI")}</b> para aprovar`);
     if (F.d.vencidas.length) p.push(`<b>${plural(F.d.vencidas.length, "fatura de TI vencida", "faturas de TI vencidas")}</b>`);
@@ -297,7 +323,7 @@ function cardSistema(s, nome, dominio, icone, big, bigLbl, mets, extra, foot) {
     ${foot ? `<div class="foot">${foot}</div>` : ""}</section>`;
 }
 function cardsHTML(d) {
-  const h = d.helpdesk, a = d.ativos, c = d.compras;
+  const h = d.helpdesk, a = d.ativos, c = comprasHub();
   const ps = a.por_status || {}, tot = Object.values(ps).reduce((x, y) => x + num(y), 0) || 1;
   const cores = { "Em uso": "var(--s1)", "Disponível": "var(--s2)", "Reservado": "#8b5cf6", "Manutenção": "#d99a06", "Descartado": "var(--faint)" };
   const ordem = ["Em uso", "Disponível", "Reservado", "Manutenção", "Descartado"].filter(k => num(ps[k]));
@@ -327,7 +353,8 @@ function cardsHTML(d) {
       met("Aguardando comprovante", c.aguardando_comprovante, link.fc("todas")),
       met("Comprovantes para conferir", c.conferir, link.fc("conferencia"), "warn"),
       met("Assinaturas ativas", c.assinaturas, link.fc("assinaturas"), "ok"),
-    ], "", num(c.valor_aberto) ? `Valor estimado em aberto: <b>${esc(brl(c.valor_aberto))}</b>` : "Nenhum valor em aberto")}
+    ], F.fc ? "" : `<p class="muted" style="margin:0 0 8px;font-size:13px">Conecte o card de Fornecedores para ver as solicitações (mesmo login, com o autenticador).</p>`,
+      !F.fc ? "" : num(c.valor_aberto) ? `Valor estimado em aberto: <b>${esc(brl(c.valor_aberto))}</b>` : "Nenhum valor em aberto")}
     ${tem("fornecedores") ? cardForn() : ""}
   </div>`;
 }
@@ -475,8 +502,8 @@ document.addEventListener("click", async e => {
   else if (a === "filtro") { S.filtro = el.dataset.v; render(); }
   else if (a === "atualizar") carregar();
   else if (a === "tema") { const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; document.documentElement.dataset.theme = t; lsSet("hub_tema", t); }
-  else if (a === "fsair") { await sbF.auth.signOut(); F.user = null; F.d = null; F.etapa = "login"; F.msg = ""; F.erro = ""; render(); }
-  else if (a === "sair") { await sbF.auth.signOut(); F.user = null; F.d = null; F.etapa = "login"; if (canal) { sb.removeChannel(canal); canal = null; } clearInterval(relogio); await sb.auth.signOut(); S.user = null; S.d = null; S.semAcesso = false; L.etapa = "email"; render(); }
+  else if (a === "fsair") { await sbF.auth.signOut(); F.user = null; F.d = null; F.fc = null; F.etapa = "login"; F.msg = ""; F.erro = ""; render(); }
+  else if (a === "sair") { await sbF.auth.signOut(); F.user = null; F.d = null; F.fc = null; F.etapa = "login"; if (canal) { sb.removeChannel(canal); canal = null; } clearInterval(relogio); await sb.auth.signOut(); S.user = null; S.d = null; S.semAcesso = false; L.etapa = "email"; render(); }
 });
 
 // ---------- início ----------
