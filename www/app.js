@@ -2,7 +2,7 @@
 // Painel único com o que precisa de atenção no Helpdesk, na Gestão de Ativos, nas Solicitações de Compra e em Fornecedores.
 // Os números vêm da função hub_resumo() do banco, que respeita as regras de acesso de quem está logado.
 "use strict";
-const VERSAO = "1.6.0";
+const VERSAO = "1.6.1";
 const CFG = window.HUB_CONFIG;
 const URL_ = CFG.sistemas;
 const sb = supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: "hub-ti-auth" } });
@@ -123,7 +123,7 @@ async function verificarForn() {
   F.email = session.user.email || F.email;
   const [{ data: aal }, { data: fl }] = await Promise.all([sbF.auth.mfa.getAuthenticatorAssuranceLevel(), sbF.auth.mfa.listFactors()]);
   const totp = ((fl && fl.totp) || []).filter(x => x.status === "verified");
-  if (!totp.length) { await sbF.auth.signOut(); F.user = null; F.etapa = "login"; F.msg = "Configure o autenticador no sistema de Fornecedores (Primeiro acesso) e conecte de novo."; return false; }
+  if (!totp.length) { await sbF.auth.signOut(); F.user = null; F.etapa = "login"; F.msg = "Configure o autenticador no Zerbini Gestão TI (Primeiro acesso) e conecte de novo."; return false; }
   F.factorId = totp[0].id;
   if (!aal || aal.currentLevel !== "aal2") { F.user = null; F.etapa = "totp"; return false; }
   F.user = session.user; F.etapa = "ok"; return true;
@@ -135,7 +135,7 @@ async function carregarForn() {
     const eu = await sbF.rpc("gf_eu"); if (eu.error) throw eu.error;
     console.info("[hub-forn] gf_eu", eu.data);
     if (!eu.data.mfa) { F.user = null; F.d = null; F.fc = null; F.etapa = "totp"; F.msg = "Por segurança, confirme o código do autenticador (vale por 7 dias)."; return; }
-    if (!eu.data.papel) { F.d = null; F.fc = null; F.erro = "Sua conta não está na equipe do sistema de Fornecedores. Peça acesso ao administrador."; return; }
+    if (!eu.data.papel) { F.d = null; F.fc = null; F.erro = "Sua conta não está na equipe do Zerbini Gestão TI. Peça acesso ao administrador."; return; }
     const hoje = hojeISO(), mes = hoje.slice(0, 7) + "-01";
     const [fo, fa, fm, ct, al, ic, sv] = await Promise.all([
       sbF.from("gf_fornecedores").select("id,razao_social,nome_fantasia,ativo"),
@@ -207,11 +207,11 @@ async function loginForn(f) {
   F.email = email; lsSet("hub_forn_email", email); F.entrando = true; F.msg = ""; render();
   let error;
   try { ({ error } = await comTempo(sbF.auth.signInWithPassword({ email, password: senha }))); }
-  catch (e) { F.entrando = false; F.msg = "O sistema de Fornecedores não respondeu. Recarregue o Hub com Ctrl+F5 e tente de novo."; console.error("Fornecedores:", FN.supabaseUrl, e); render(); return; }
+  catch (e) { F.entrando = false; F.msg = "O Zerbini Gestão TI não respondeu. Recarregue o Hub com Ctrl+F5 e tente de novo."; console.error("Fornecedores:", FN.supabaseUrl, e); render(); return; }
   F.entrando = false;
-  if (error) { F.msg = /Invalid login/i.test(error.message) ? "E-mail ou senha incorretos. É a mesma senha do sistema de Fornecedores." : error.message; render(); return; }
+  if (error) { F.msg = /Invalid login/i.test(error.message) ? "E-mail ou senha incorretos. É a mesma senha do Zerbini Gestão TI." : error.message; render(); return; }
   try { if (await comTempo(verificarForn())) { await comTempo(carregarForn()); render(); return; } }
-  catch (e) { F.erro = "O sistema de Fornecedores não respondeu ao carregar os dados (" + (e && e.message || e) + "). Clique em Desconectar e tente de novo."; F.msg = F.erro; console.error("[hub-forn] carga travou", e); render(); return; }
+  catch (e) { F.erro = "O Zerbini Gestão TI não respondeu ao carregar os dados (" + (e && e.message || e) + "). Clique em Desconectar e tente de novo."; F.msg = F.erro; console.error("[hub-forn] carga travou", e); render(); return; }
   render(); setTimeout(() => $("fTotpHub") && $("fTotpHub").focus(), 50);
 }
 async function totpForn(f) {
@@ -220,7 +220,7 @@ async function totpForn(f) {
   F.entrando = true; F.msg = ""; render();
   let error;
   try { ({ error } = await comTempo(sbF.auth.mfa.challengeAndVerify({ factorId: F.factorId, code }))); }
-  catch (e) { error = { message: "O sistema de Fornecedores não respondeu. Tente de novo." }; }
+  catch (e) { error = { message: "O Zerbini Gestão TI não respondeu. Tente de novo." }; }
   F.entrando = false;
   if (error) { F.msg = /invalid|expired/i.test(error.message) ? "Código incorreto ou vencido. Use o código atual do app." : error.message; render(); return; }
   if (await verificarForn()) await carregarForn();
@@ -353,7 +353,7 @@ function cardsHTML(d) {
       met("Aguardando comprovante", c.aguardando_comprovante, link.fc("todas")),
       met("Comprovantes para conferir", c.conferir, link.fc("conferencia"), "warn"),
       met("Assinaturas ativas", c.assinaturas, link.fc("assinaturas"), "ok"),
-    ], F.fc ? "" : `<p class="muted" style="margin:0 0 8px;font-size:13px">Conecte o card de Fornecedores para ver as solicitações (mesmo login, com o autenticador).</p>`,
+    ], F.fc ? "" : `<p class="muted" style="margin:0 0 8px;font-size:13px">Conecte o card do Zerbini Gestão TI para ver as solicitações (mesmo login, com o autenticador).</p>`,
       !F.fc ? "" : num(c.valor_aberto) ? `Valor estimado em aberto: <b>${esc(brl(c.valor_aberto))}</b>` : "Nenhum valor em aberto")}
     ${tem("fornecedores") ? cardForn() : ""}
   </div>`;
@@ -361,11 +361,11 @@ function cardsHTML(d) {
 
 function cardForn() {
   const cab = `<div class="stripe"></div>
-    <div class="sch"><div class="sico">${ICON("truck")}</div><div><b>Fornecedores e Despesas de TI</b><small>fornecedores.grupozerbini.com.br</small></div>
+    <div class="sch"><div class="sico">${ICON("truck")}</div><div><b>Zerbini Gestão TI</b><small>fornecedores.grupozerbini.com.br</small></div>
       <a class="open" href="${esc(link.fn())}" target="_blank" rel="noopener">Abrir ${ICON("ext")}</a></div>`;
   const msg = F.msg ? `<div class="err">${esc(F.msg)}</div>` : "";
   if (F.etapa === "totp") return `<section class="card sc" data-s="fornecedores" aria-label="Fornecedores">${cab}
-    <form class="flog" id="fFornTotp"><p class="muted">Digite o código de 6 dígitos do app autenticador (<b>Fornecedores TI</b>) para <b>${esc(F.email)}</b>.</p>
+    <form class="flog" id="fFornTotp"><p class="muted">Digite o código de 6 dígitos do app autenticador (<b>Zerbini Gestão TI</b> ou <b>Fornecedores TI</b>) para <b>${esc(F.email)}</b>.</p>
       <input id="fTotpHub" name="codigo" class="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required aria-label="Código do app autenticador">
       ${msg}
       <button class="btn" ${F.entrando ? "disabled" : ""}>${F.entrando ? "Confirmando…" : "Confirmar código"}</button>
@@ -379,7 +379,7 @@ function cardForn() {
   const d = F.d;
   if (!d) return `<section class="card sc" data-s="fornecedores">${cab}
     <div class="foot">${F.erro ? esc(F.erro) + ` <button class="linkbtn" style="font-size:12px;float:right" data-act="fsair">Desconectar</button>` : "Carregando…"}</div></section>`;
-  return cardSistema("fornecedores", "Fornecedores e Despesas de TI", "fornecedores.grupozerbini.com.br", "truck", d.contratos, "contratos vigentes", [
+  return cardSistema("fornecedores", "Zerbini Gestão TI", "fornecedores.grupozerbini.com.br", "truck", d.contratos, "contratos vigentes", [
     met("Faturas a aprovar", d.aprovar.length, link.fn("faturas"), "warn"),
     met("Faturas a pagar", d.pagar.length, link.fn("faturas"), "warn"),
     met("Faturas vencidas em aberto", d.vencidas.length + d.naoRecebidas.length, link.fn("faturas"), "bad"),
@@ -395,9 +395,9 @@ function atencaoHTML(d) {
   const chip = (k, l) => `<button class="chip ${S.filtro === k ? "on" : ""}" data-act="filtro" data-v="${k}" aria-pressed="${S.filtro === k}">${l} ${cont[k]}</button>`;
   return `<section class="card panel" aria-label="Precisa de você">
     <div class="ph"><h2>Precisa de você</h2><span class="cnt">mais urgente primeiro</span></div>
-    <div class="filt">${chip("tudo", "Tudo")}${tem("helpdesk") ? chip("helpdesk", "Helpdesk") : ""}${tem("ativos") ? chip("ativos", "Ativos") : ""}${tem("compras") ? chip("compras", "Compras") : ""}${tem("fornecedores") && F.d ? chip("fornecedores", "Fornecedores") : ""}</div>
+    <div class="filt">${chip("tudo", "Tudo")}${tem("helpdesk") ? chip("helpdesk", "Helpdesk") : ""}${tem("ativos") ? chip("ativos", "Ativos") : ""}${tem("compras") ? chip("compras", "Compras") : ""}${tem("fornecedores") && F.d ? chip("fornecedores", "Gestão TI") : ""}</div>
     ${lista.length ? `<ul class="att">${lista.slice(0, 14).map(i => `<li><a href="${esc(i.href)}" target="_blank" rel="noopener">
-      <span class="tag ${i.s}">${{ helpdesk: "Helpdesk", ativos: "Ativos", compras: "Compras", fornecedores: "Fornec." }[i.s]}</span>
+      <span class="tag ${i.s}">${{ helpdesk: "Helpdesk", ativos: "Ativos", compras: "Compras", fornecedores: "Gestão TI" }[i.s]}</span>
       <span class="t" title="${esc(i.t)}">${esc(i.t)}</span>
       <span class="w ${i.cls}">${esc(i.w)}</span>
       <span class="m">${esc(i.m)}</span></a></li>`).join("")}</ul>
@@ -441,7 +441,7 @@ function graficoHTML(d) {
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Chamados abertos e resolvidos por dia nos últimos 14 dias">${g}</svg>
   </section>`;
 }
-const MENU = [["helpdesk", "Helpdesk", "help"], ["ativos", "Gestão de Ativos", "box"], ["compras", "Compras", "cart"], ["fornecedores", "Fornecedores", "truck"], ["metricas", "Métricas", "metricas"], ["reenvios", "Reenvios", "reenvios"]];
+const MENU = [["helpdesk", "Helpdesk", "help"], ["ativos", "Gestão de Ativos", "box"], ["compras", "Compras", "cart"], ["fornecedores", "Gestão TI", "truck"], ["metricas", "Métricas", "metricas"], ["reenvios", "Reenvios", "reenvios"]];
 function nomeUsuario() { return ((S.d && S.d.nome) || "").trim() || S.user.email.split("@")[0].split(/[._-]+/).filter(Boolean).map(p => p[0].toUpperCase() + p.slice(1)).join(" "); }
 function topoHTML() {
   const naPerm = telaPermissoes();
