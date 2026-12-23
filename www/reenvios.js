@@ -31,7 +31,7 @@
 
   // ---------- dados ----------
   async function carregarReenv() {
-    if (!R.user || R.mfa) return;
+    if (!R.user || R.mfa || !tem("reenvios")) return;
     try {
       const { data, error } = await comTempo(sbR.from("reenvios")
         .select("id,codigo,status,created_at,updated_at,num_venda,tipo_ocorrencia,canal_venda,total_reenvio,resolucao")
@@ -100,6 +100,7 @@
 
   // ---------- card ----------
   function cardReenv() {
+    if (!tem("reenvios")) return "";
     const cab = `<div class="stripe"></div>
       <div class="sch"><div class="sico">${ICON("reenvios")}</div><div><b>Reenvios</b><small>reenvios.grupozerbini.com.br</small></div>
         <a class="open" href="${esc(SITE)}" target="_blank" rel="noopener">Abrir ${ICON("ext")}</a></div>`;
@@ -131,7 +132,7 @@
 
   // ---------- itens para "Precisa de você" ----------
   function itensReenv() {
-    const d = R.d; if (!d) return [];
+    const d = R.d; if (!d || !tem("reenvios")) return [];
     return d.parados.map(r => ({
       s: "reenvios", t: `${r.codigo || "Reenvio"}${r.num_venda ? " · venda " + r.num_venda : ""}`,
       m: [ETAPA[r.status] || r.status, r.tipo_ocorrencia, r.canal_venda, r.total_reenvio ? dinheiro(r.total_reenvio) : ""].filter(Boolean).join(" · "),
@@ -151,7 +152,7 @@
   const _atencaoHTML = window.atencaoHTML;
   window.atencaoHTML = function (d) {
     let h = _atencaoHTML(d).replace(/<span class="tag reenvios">[^<]*<\/span>/g, '<span class="tag reenvios">Reenvios</span>');
-    if (R.d) {
+    if (R.d && tem("reenvios")) {
       const n = itensReenv().length, on = S.filtro === "reenvios";
       const chip = `<button class="chip ${on ? "on" : ""}" data-act="filtro" data-v="reenvios" aria-pressed="${on}">Reenvios ${n}</button>`;
       h = h.replace(/(<div class="filt">[\s\S]*?)(<\/div>)/, `$1${chip}$2`);
@@ -160,7 +161,7 @@
   };
   const _resumoFrase = window.resumoFrase;
   window.resumoFrase = function (d) {
-    const base = _resumoFrase(d); const d2 = R.d; if (!d2 || !d2.parados.length) return base;
+    const base = _resumoFrase(d); const d2 = R.d; if (!d2 || !tem("reenvios") || !d2.parados.length) return base;
     const p = `<b>${plural(d2.parados.length, "reenvio parado", "reenvios parados")}</b>`;
     if (/^Nada urgente/.test(base)) return p + ".";
     return base.replace(/\.$/, "") + ", " + p + ".";
